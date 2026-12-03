@@ -5,6 +5,9 @@ import {
   exchangeGoogleAuthorizationCode, refreshGoogleAccessToken, withGoogleTokenRefresh, GoogleCalendarError,
 } from "./googleCalendar";
 import { equalOAuthState } from "./googleCalendarOAuth";
+import express from "express";
+import { registerGoogleCalendarOAuthRoutes } from "./googleCalendarOAuth";
+import { getCalendarConnectionStatus } from "./googleCalendarService";
 
 const task = (id = 42, userId = 7, dueAt: Date | null = new Date("2026-12-04T14:00:00.000Z")) => ({
   id, userId, title: "Ligar, para João; amanhã", description: "Confirmar\nhorário", dueAt,
@@ -120,5 +123,20 @@ describe("Erros e refresh de token", () => {
   });
   it("falha se o token renovado continua recebendo 401", async () => {
     await expect(withGoogleTokenRefresh({ accessToken: "old", refresh: async () => ({ accessToken: "new", expiresIn: 10 }), request: async () => new Response(null, { status: 401 }) })).rejects.toMatchObject({ code: "TOKEN_EXPIRED" });
+  });
+});
+
+describe("Guard de overrides em produção", () => {
+  it("rejeita injeção de dependências no registro OAuth", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      expect(() => registerGoogleCalendarOAuthRoutes(express(), { clientId: "fixture-only" })).toThrow("Overrides de dependência não são permitidos em produção");
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it("rejeita injeção de dependências no serviço de calendário", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      await expect(getCalendarConnectionStatus(1, { getDb: vi.fn() as never })).rejects.toThrow("Overrides de dependência não são permitidos em produção");
+    } finally { vi.unstubAllEnvs(); }
   });
 });

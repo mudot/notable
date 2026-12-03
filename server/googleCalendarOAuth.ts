@@ -33,7 +33,31 @@ function redirectWithResult(res: Response, result: "connected" | "denied" | "err
   res.redirect(302, `/?calendar=${result}`);
 }
 
-export function registerGoogleCalendarOAuthRoutes(app: Express) {
+type OAuthDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+export type GoogleCalendarOAuthDependencies = {
+  getDb: () => Promise<OAuthDb | null>;
+  authenticateRequest: typeof sdk.authenticateRequest;
+  clientId: string;
+  clientSecret: string;
+  redirectUri?: string;
+  isProduction: boolean;
+  exchangeCode: typeof exchangeGoogleAuthorizationCode;
+  encryptToken: typeof encryptGoogleToken;
+  decryptToken: typeof decryptGoogleToken;
+};
+
+export function registerGoogleCalendarOAuthRoutes(app: Express, overrides: Partial<GoogleCalendarOAuthDependencies> = {}) {
+  // Guard contra uso acidental de overrides em produção; ver dívida técnica registrada na 5.2.
+  if (process.env.NODE_ENV === "production" && overrides && Object.keys(overrides).length > 0) {
+    throw new Error("Overrides de dependência não são permitidos em produção");
+  }
+  const deps: GoogleCalendarOAuthDependencies = {
+    getDb, authenticateRequest: sdk.authenticateRequest,
+    clientId: ENV.googleCalendarClientId, clientSecret: ENV.googleCalendarClientSecret,
+    redirectUri: ENV.googleCalendarRedirectUri, isProduction: ENV.isProduction,
+    exchangeCode: exchangeGoogleAuthorizationCode, encryptToken: encryptGoogleToken, decryptToken: decryptGoogleToken,
+    ...overrides,
+  };
   app.get("/api/calendar/google/callback", async (req: Request, res: Response) => {
     const clearState = () => res.clearCookie(GOOGLE_OAUTH_STATE_COOKIE, COOKIE_OPTIONS);
     const oauthError = typeof req.query.error === "string" ? req.query.error : undefined;
@@ -54,16 +78,16 @@ export function registerGoogleCalendarOAuthRoutes(app: Express) {
     clearState();
 
     try {
-      const user = await sdk.authenticateRequest(req);
-      const db = await getDb();
+      const user = await deps.authenticateRequest(req);
+      const db = await deps.getDb();
       if (!db) throw new Error("database unavailable");
-      if (!ENV.googleCalendarClientId || !ENV.googleCalendarClientSecret) throw new Error("Google Calendar OAuth is not configured");
-      const redirectUri = getGoogleCalendarRedirectUri(req);
-      const tokens = await exchangeGoogleAuthorizationCode({
+      if (!deps.clientId || !deps.clientSecret) throw new Error("Google Calendar OAuth is not configured");
+      const redirectUri = deps.redirectUri ?? getGoogleCalendarRedirectUri(req);
+      const tokens = await deps.exchangeCode({
         code,
         redirectUri,
-        clientId: ENV.googleCalendarClientId,
-        clientSecret: ENV.googleCalendarClientSecret,
+        clientId: deps.clientId,
+        clientSecret: deps.clientSecret,
       });
       if (!tokens.scope.split(/\s+/).includes(GOOGLE_CALENDAR_SCOPE)) {
         redirectWithResult(res, "denied");
@@ -71,20 +95,20 @@ export function registerGoogleCalendarOAuthRoutes(app: Express) {
       }
       const [existing] = await db.select().from(googleCalendarConnections)
         .where(eq(googleCalendarConnections.userId, user.id)).limit(1);
-      const refreshToken = tokens.refreshToken ?? (existing ? decryptGoogleToken(existing.refreshTokenCiphertext) : undefined);
+      const refreshToken = tokens.refreshToken ?? (existing ? deps.decryptToken(existing.refreshTokenCiphertext) : undefined);
       if (!refreshToken) {
         redirectWithResult(res, "error");
         return;
       }
       await db.insert(googleCalendarConnections).values({
         userId: user.id,
-        accessTokenCiphertext: encryptGoogleToken(tokens.accessToken),
-        refreshTokenCiphertext: encryptGoogleToken(refreshToken),
+        accessTokenCiphertext: deps.encryptToken(tokens.accessToken),
+        refreshTokenCiphertext: deps.encryptToken(refreshToken),
         expiresAt: new Date(Date.now() + tokens.expiresIn * 1000),
         scope: tokens.scope,
       }).onDuplicateKeyUpdate({ set: {
-        accessTokenCiphertext: encryptGoogleToken(tokens.accessToken),
-        refreshTokenCiphertext: encryptGoogleToken(refreshToken),
+        accessTokenCiphertext: deps.encryptToken(tokens.accessToken),
+        refreshTokenCiphertext: deps.encryptToken(refreshToken),
         expiresAt: new Date(Date.now() + tokens.expiresIn * 1000),
         scope: tokens.scope,
       } });

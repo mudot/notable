@@ -7,6 +7,10 @@ Organizador pessoal de tarefas com assistente inteligente, persistência por con
 - `pnpm db:migrate`: apply checked-in migrations. `pnpm db:push`: generate and apply new schema changes.
 - `pnpm check` / `pnpm test`: types and application tests.
 
+### Banco de dados
+
+O ambiente gerenciado do projeto utiliza **TiDB Cloud Serverless**, compatível com o protocolo MySQL (versão reportada: `8.0.11-TiDB-v8.5.3-serverless`). O schema e as migrações Drizzle usam o dialeto MySQL; a paridade com MySQL padrão é aproximada e recursos específicos do servidor devem ser validados. MariaDB local é usado somente em testes isolados de integração, não como substituto da validação de comportamentos exclusivos do TiDB.
+
 ## Google Calendar
 
 Para habilitar a conexão OAuth:
@@ -21,6 +25,10 @@ A exportação `.ics` das tarefas com data e hora é um fallback local e **não 
 ## Renomeação do projeto
 
 O projeto foi renomeado de **Assistente de Tarefas** para **Notable Tasks**. O nome de exibição compartilhado pelo código está centralizado em `shared/const.ts` como `APP_NAME`; esta mudança altera o conteúdo do projeto, sem renomear o repositório Git.
+
+## Dívida técnica conhecida
+
+- Injeção de dependências (`getDb`, `authenticateRequest`, helpers de criptografia) em `googleCalendarOAuth.ts` e `googleCalendarService.ts` amplia a superfície além de I/O. Mitigado por guard de runtime que bloqueia overrides em produção. Refatorar para escopo mínimo na 5.2.
 
 Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
 
