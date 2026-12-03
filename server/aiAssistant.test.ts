@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { categories, tasks } from "../drizzle/schema";
+
+const mocks = vi.hoisted(() => ({
+  createCompletion: vi.fn(),
+  getDb: vi.fn(),
+  clientOptions: vi.fn(),
+}));
+
+vi.mock("openai", () => ({
+  default: class MockOpenAI {
+    chat = { completions: { create: mocks.createCompletion } };
+    constructor(options: unknown) { mocks.clientOptions(options); }
+  },
+}));
+vi.mock("./db", () => ({ getDb: mocks.getDb }));
+
+import { chatWithTaskAssistant } from "./aiAssistant";
+
+function makeDb(taskRows: Array<Record<string, unknown>> = [], categoryRows: Array<Record<string, unknown>> = []) {
+  const insertValues = vi.fn().mockResolvedValue([{ insertId: 83 }]);
+  const updateWhere = vi.fn().mockResolvedValue([]);
+  const db = {
+    select: vi.fn(() => ({
+      from: (table: unknown) => ({
+        where: () => ({
+          orderBy: () => table === tasks
+            ? { limit: async () => taskRows }
+            : Promise.resolve(categoryRows),
+        }),
+      }),
+    })),
+    insert: vi.fn(() => ({ values: insertValues })),
+    update: vi.fn(() => ({ set: () => ({ where: updateWhere }) })),
+  };
+  return { db: db as never, insertValues, updateWhere };
+}
+
+function completion(content = "Tudo certo.", toolCalls: unknown[] = []) {
+  return { choices: [{ message: { content, tool_calls: toolCalls } }] };
+}
+
+const createToolCall = (args: Record<string, unknown>) => ({
+  id: "call-create-1",
+  type: "function",
+  function: { name: "create_task", arguments: JSON.stringify(args) },
+});
+
+describe("assistente de tarefas via DeepSeek", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-only-not-a-real-key");
+    const { db } = makeDb();
+    mocks.getDb.mockResolvedValue(db);
+    mocks.createCompletion.mockResolvedValue(completion());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("usa deepseek-flash, o endpoint oficial e preserva tools e mensagens PT-BR", async () => {
+    const result = await chatWithTaskAssistant(17, { message: "O que tenho para fazer hoje?" });
+    expect(result).toEqual({ reply: "Tudo certo.", actions: [] });
+    expect(mocks.clientOptions).toHaveBeenCalledWith(expect.objectContaining({
+      baseURL: "https://api.deepseek.com",
+      apiKey: "test-only-not-a-real-key",
+      timeout: 20_000,
+      maxRetries: 1,
+    }));
+    const payload = mocks.createCompletion.mock.calls[0][0];
+    expect(payload.model).toBe("deepseek-flash");
+    expect(payload.tool_choice).toBe("auto");
+    expect(payload.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["create_task", "update_task"]);
+    expect(payload.messages[0]).toMatchObject({ role: "system", content: expect.stringContaining("Responda sempre em português brasileiro") });
+  });
+
+  it("não executa uma tool de criação quando a mensagem não pede ação explicitamente", async () => {
+    const { db, insertValues } = makeDb();
+    mocks.getDb.mockResolvedValue(db);
+    mocks.createCompletion.mockResolvedValueOnce(completion("Posso ajudar.", [createToolCall({ title: "Ligar", description: null, dueAt: null, priority: "medium", categoryId: null })]));
+    const result = await chatWithTaskAssistant(17, { message: "O que devo fazer hoje?" });
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(result.actions).toEqual([]);
+    expect(result.reply).toContain("Não fiz alterações");
+  });
+
+  it("executa criação válida somente após pedido explícito e mantém o formato de retorno", async () => {
+    const { db, insertValues } = makeDb();
+    mocks.getDb.mockResolvedValue(db);
+    mocks.createCompletion.mockResolvedValueOnce(completion("Vou criar.", [createToolCall({ title: "Ligar para Ana", description: null, dueAt: null, priority: "high", categoryId: null })]));
+    const result = await chatWithTaskAssistant(17, { message: "Crie uma tarefa para ligar para Ana" });
+    expect(insertValues).toHaveBeenCalledWith(expect.objectContaining({ userId: 17, title: "Ligar para Ana", priority: "high", status: "todo" }));
+    expect(result).toEqual({ reply: "Vou criar.\n\nTarefa criada: “Ligar para Ana” (ID 83).", actions: ["Tarefa criada: “Ligar para Ana” (ID 83)."] });
+  });
+
+  it("retorna erro claro sem criar cliente quando DEEPSEEK_API_KEY não está configurada", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "");
+    await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "O assistente de IA não está configurado neste ambiente.",
+    });
+    expect(mocks.clientOptions).not.toHaveBeenCalled();
+    expect(mocks.createCompletion).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [401, "PRECONDITION_FAILED", "credencial inválida"],
+    [403, "PRECONDITION_FAILED", "credencial inválida"],
+    [429, "TOO_MANY_REQUESTS", "muitas solicitações"],
+    [402, "SERVICE_UNAVAILABLE", "temporariamente indisponível"],
+    [504, "GATEWAY_TIMEOUT", "demorou para responder"],
+  ] as const)("converte HTTP %s em mensagem PT-BR segura", async (status, code, messagePart) => {
+    const secretMarker = "sk-test-never-log-this";
+    const providerError = Object.assign(new Error(`raw provider detail ${secretMarker}`), { status });
+    mocks.createCompletion.mockRejectedValueOnce(providerError);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({ code, message: expect.stringContaining(messagePart) });
+    expect(JSON.stringify(warning.mock.calls)).not.toContain(secretMarker);
+    expect(JSON.stringify(warning.mock.calls)).not.toContain("test-only-not-a-real-key");
+  });
+
+  it("converte timeout de conexão em erro amigável sem registrar a exceção bruta", async () => {
+    const secretMarker = "sk-test-timeout-never-log";
+    const providerError = Object.assign(new Error(secretMarker), { name: "APIConnectionTimeoutError" });
+    mocks.createCompletion.mockRejectedValueOnce(providerError);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT", message: expect.stringContaining("demorou para responder") });
+    expect(JSON.stringify(warning.mock.calls)).not.toContain(secretMarker);
+  });
+});

@@ -11,7 +11,7 @@ Organizador pessoal de tarefas com assistente inteligente, persistência por con
 
 O ambiente gerenciado do projeto utiliza **TiDB Cloud Serverless**, compatível com o protocolo MySQL (versão reportada: `8.0.11-TiDB-v8.5.3-serverless`). O schema e as migrações Drizzle usam o dialeto MySQL; a paridade com MySQL padrão é aproximada e recursos específicos do servidor devem ser validados. MariaDB local é usado somente em testes isolados de integração, não como substituto da validação de comportamentos exclusivos do TiDB.
 
-**Fase 4.3:** a migração `0005_task_attachments.sql` pode ser aplicada somente em MariaDB efêmero de teste. A migração no TiDB está **pendente** até existir um banco de desenvolvimento separado: o TiDB gerenciado disponível é compartilhado pelo Preview e pela aplicação publicada, portanto executar DDL nele afeta o schema publicado. Não rode `pnpm db:migrate` com `DATABASE_URL` apontando para esse TiDB compartilhado.
+As migrações `0005_task_attachments.sql` e `0006_recurring_tasks.sql` foram aplicadas no TiDB compartilhado em 03/12/2026 para sincronizar o schema. O TiDB continua compartilhado entre Preview e a aplicação publicada; até existir um banco estritamente de desenvolvimento, qualquer DDL futuro nesse banco exige aprovação explícita e validação prévia em ambiente isolado.
 
 Para habilitar os testes E2E isolados, defina `ATTACHMENT_E2E_ADMIN_URL` (e `GCAL_E2E_ADMIN_URL`, para os E2E existentes) para um servidor MariaDB exclusivamente local (`localhost`, `127.0.0.1` ou `::1`) com privilégios de criar e apagar bancos. A suíte cria nomes aleatórios, aplica todas as migrações, executa os casos e apaga o banco efêmero. Ela recusa URLs remotas.
 
@@ -39,13 +39,19 @@ Para habilitar a conexão OAuth:
 
 A exportação `.ics` das tarefas com data e hora é um fallback local e **não exige OAuth**. A duração padrão exportada é de 30 minutos.
 
+## Assistente de IA — DeepSeek
+
+Configure `DEEPSEEK_API_KEY` somente no ambiente do servidor. O assistente usa o modelo `deepseek-flash` pela API compatível com OpenAI em `https://api.deepseek.com`; `.env.example` contém apenas um placeholder. A chave não deve ser exposta ao cliente nem versionada.
+
+O assistente não usa mais `MANUS_API_KEY` como provedor de IA. Essa variável ainda pode ser necessária para outros serviços de plataforma Manus, então não a remova da configuração desses serviços.
+
 ## Renomeação do projeto
 
 O projeto foi renomeado de **Assistente de Tarefas** para **Notable Tasks**. O nome de exibição compartilhado pelo código está centralizado em `shared/const.ts` como `APP_NAME`; esta mudança altera o conteúdo do projeto, sem renomear o repositório Git.
 
 ## Dívida técnica conhecida
 
-- A migração `0005_task_attachments` ainda não foi aplicada no TiDB compartilhado; requer um banco de desenvolvimento separado para validar/aplicar sem alterar o schema usado pelo publicado. Acompanhar no backlog S.1.2.
+- O TiDB compartilhado continua sem isolamento estrito entre desenvolvimento e produção. As migrações `0005` e `0006` estão sincronizadas desde 03/12/2026; provisionar um banco separado de desenvolvimento continua no backlog S.1.2.
 
 Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
 
