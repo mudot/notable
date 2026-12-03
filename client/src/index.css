@@ -133,3 +133,23 @@
 .dark .button-primary{background:#6558cb;border-color:#6558cb;color:#fff}
 .dark .button-primary:hover{background:#5749b9;border-color:#5749b9}
 .dark .fab{background:#6558cb;color:#fff}
+
+
+/* Polimento de uso diário: feedback tátil leve, entrada de superfícies e navegação mobile. */
+.task-row{transition:background .2s ease,transform .22s cubic-bezier(.2,.75,.25,1),opacity .22s ease}
+.task-row.task-complete .task-check{animation:checkPop .24s cubic-bezier(.2,.8,.25,1.2)}
+.task-complete .task-title{transition:color .2s ease,opacity .2s ease}
+.insight-card,.kanban-card,.settings-card,.category-manage-row{transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease,background-color .2s ease}
+.kanban-card:hover{transform:translateY(-2px);box-shadow:0 9px 22px #211a350d}
+.dark .kanban-card:hover{box-shadow:0 9px 22px #090b1260}
+.button-primary,.button-secondary,.button-quiet,.icon-button,.task-check,.suggestion-action,.calendar-task,.mobile-tab{transition:transform .16s ease,background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease}
+.button-primary:active,.button-secondary:active,.button-quiet:active,.suggestion-action:active,.icon-button:active{transform:scale(.97)}
+.empty-state{padding:22px 14px 26px}
+.empty-art{filter:drop-shadow(0 5px 12px #6256bd0c)}
+.dark .empty-art{filter:drop-shadow(0 5px 12px #080b1230)}
+.empty-state .button-secondary{box-shadow:0 3px 10px #30264b0a}
+.mobile-tab{min-width:0;flex:1;max-width:104px;padding-inline:2px;white-space:nowrap}
+.mobile-tabs{gap:3px}
+@keyframes checkPop{0%{transform:scale(.82)}65%{transform:scale(1.14)}100%{transform:scale(1)}}
+@media(max-width:680px){.fab{box-shadow:0 8px 22px #5145b640,0 3px 8px #201a3020}.fab:focus-visible{outline-offset:4px}.mobile-tab.active{transform:translateY(-1px)}.empty-state{min-height:240px;padding:19px 12px 24px}.task-row:active{background:#f4f2fb}.dark .task-row:active{background:#2a303d}}
+@media(prefers-reduced-motion:reduce){.task-row,.task-check,.insight-card,.kanban-card,.settings-card,.category-manage-row,.button-primary,.button-secondary,.button-quiet,.icon-button,.task-check,.suggestion-action,.calendar-task,.mobile-tab{animation:none!important;transition:none!important}.task-row.task-complete .task-check{animation:none}}
