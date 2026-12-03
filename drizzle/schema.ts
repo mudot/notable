@@ -28,6 +28,7 @@ export const tasks = mysqlTable("tasks", {
   title: varchar("title", { length: 240 }).notNull(),
   description: text("description"),
   dueAt: datetime("dueAt", { mode: "date" }),
+  reminderMinutes: int("reminderMinutes").default(15),
   priority: mysqlEnum("priority", ["low", "medium", "high", "urgent"]).default("medium").notNull(),
   status: mysqlEnum("status", ["todo", "in_progress", "done"]).default("todo").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),

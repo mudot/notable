@@ -14,6 +14,7 @@ const taskFields = z.object({
   title: z.string().trim().min(1, "Informe um título").max(240),
   description: z.string().max(10000).nullable().optional(),
   dueAt: z.coerce.date().nullable().optional(),
+  reminderMinutes: z.number().int().min(1).max(10080).nullable().default(15),
   priority: prioritySchema.default("medium"),
   status: statusSchema.default("todo"),
   categoryId: z.number().int().positive().nullable().optional(),
@@ -76,7 +77,7 @@ export const appRouter = router({
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
       await assertOwnedTask(db, ctx.user.id, input.id);
-      await db.update(tasks).set({ title: input.title, description: input.description ?? null, dueAt: input.dueAt ?? null, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+      await db.update(tasks).set({ title: input.title, description: input.description ?? null, dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
       return { success: true };
     }),
     setStatus: protectedProcedure.input(z.object({ id: z.number().int().positive(), status: statusSchema })).mutation(async ({ ctx, input }) => {

@@ -34,7 +34,7 @@ Conceitos considerados: “Calma editorial” (0,07), “Painel neon técnico”
 
 ## Dependências e limites
 
-Utilizar os pacotes já instalados no starter (React, tRPC, Drizzle, lucide-react, date-fns quando útil). Login/cadastro seguem o login Manus OAuth suportado pelo projeto, em vez de inventar credenciais locais. Lembretes do navegador dependem da permissão e do app aberto; não prometer push em segundo plano. A persistência exige conexão ao banco provisionado. Não adicionar APIs de IA ou chaves externas: o assistente será local, por regras transparentes e consultas do conjunto de tarefas do usuário.
+Utilizar os pacotes já instalados no starter (React, tRPC, Drizzle, lucide-react, date-fns quando útil). Login/cadastro seguem o login Manus OAuth suportado pelo projeto, em vez de inventar credenciais locais. Lembretes do navegador dependem da permissão e do app aberto; cada tarefa pode escolher sem lembrete ou 15 minutos, 1 hora, 1 dia ou 1 semana antes, sem prometer push em segundo plano. A persistência exige conexão ao banco provisionado. Não adicionar APIs de IA ou chaves externas: o assistente será local, por regras transparentes e consultas do conjunto de tarefas do usuário.
 
 ## Refinamento solicitado — experiência nativa e insights
 
@@ -45,3 +45,5 @@ Aprimorar a camada de interação sem alterar a arquitetura de autenticação ou
 Preservar a arquitetura Web React/tRPC/MySQL e oferecer as views “Hoje”, “Atrasadas”, “Esta semana”, “Por Prioridade”, Kanban com colunas “A fazer | Em andamento | Concluída” e Calendário mensal navegável. Incluir filtros por status, prioridade e categoria, busca e ordenação por prazo, prioridade ou status. O Kanban permite transicionar o estado diretamente nos cards; o calendário agrupa tarefas por data local.
 
 Subtarefas são registros MySQL associados à tarefa e ao proprietário, com operações tRPC protegidas para criar, concluir/reabrir e remover itens de checklist nos detalhes da tarefa. Templates são persistidos por usuário, com título, descrição, prioridade, categoria e checklist, permitindo criar, listar, aplicar e excluir modelos a partir do formulário de nova tarefa. A migração deve ser aditiva e preservar registros existentes; não inserir dados fictícios na base compartilhada. Categorias existentes continuam personalizáveis por cor e reutilizáveis nas tarefas e modelos.
+
+O campo `reminderMinutes` da tarefa persiste a antecedência configurada. Quando notificações do navegador estão autorizadas, o app emite um aviso próximo ao horário configurado e um aviso para tarefa vencida; o dashboard mantém uma área “Resumo do Dia”, sugestões acionáveis de reorganização e respostas locais a perguntas sobre as tarefas.

@@ -14,13 +14,20 @@ export type TaskDraft = {
   title: string;
   description: string;
   dueAt: Date | null;
+  reminderMinutes: number | null;
   priority: "low" | "medium" | "high" | "urgent";
   status: "todo" | "in_progress" | "done";
   categoryId: number | null;
   checklist: string[];
 };
 
-const emptyDraft = (): TaskDraft => ({ title: "", description: "", dueAt: null, priority: "medium", status: "todo", categoryId: null, checklist: [] });
+const emptyDraft = (): TaskDraft => ({ title: "", description: "", dueAt: null, reminderMinutes: 15, priority: "medium", status: "todo", categoryId: null, checklist: [] });
+const starterTemplates = [
+  { key: "builtin:weekly", name: "Planejamento semanal", title: "Planejar a semana", description: "Organize os compromissos e escolha o que merece foco nesta semana.", priority: "medium" as const, categoryId: null, checklistItems: ["Revisar compromissos", "Definir três prioridades", "Reservar blocos de foco"] },
+  { key: "builtin:study", name: "Sessão de estudos", title: "Sessão de estudos", description: "Avance em um tema por vez, com uma pausa no meio.", priority: "medium" as const, categoryId: null, checklistItems: ["Separar os materiais", "Estudar o conteúdo", "Revisar e anotar dúvidas"] },
+  { key: "builtin:bill", name: "Pagamento de conta", title: "Pagar conta", description: "Confira o valor e a data de vencimento antes de pagar.", priority: "high" as const, categoryId: null, checklistItems: ["Conferir valor e vencimento", "Efetuar o pagamento", "Guardar o comprovante"] },
+  { key: "builtin:meeting", name: "Preparar reunião", title: "Preparar reunião", description: "Chegue com contexto e próximos passos claros.", priority: "medium" as const, categoryId: null, checklistItems: ["Revisar pauta", "Separar documentos", "Anotar decisões e próximos passos"] },
+];
 const toLocalInput = (date: Date | null | undefined) => {
   if (!date) return "";
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
@@ -53,6 +60,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
       title: task.title,
       description: task.description ?? "",
       dueAt: task.dueAt ? new Date(task.dueAt) : null,
+      reminderMinutes: task.reminderMinutes === undefined ? 15 : task.reminderMinutes,
       priority: task.priority,
       status: task.status,
       categoryId: task.categoryId ?? null,
@@ -69,7 +77,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
     update("checklist", [...draft.checklist, title]); setSubtaskInput("");
   };
   const applyTemplate = (id: string) => {
-    const model = templatesQuery.data?.find(item => item.id === Number(id));
+    const model = id.startsWith("builtin:") ? starterTemplates.find(item => item.key === id) : templatesQuery.data?.find(item => item.id === Number(id));
     if (!model) return;
     setDraft(current => ({ ...current, title: model.title, description: model.description ?? "", priority: model.priority, categoryId: model.categoryId ?? null, checklist: model.checklistItems }));
     toast.success(`Modelo “${model.name}” aplicado.`);
@@ -80,7 +88,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
   return <div className="dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="task-dialog" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
       <header className="dialog-header"><div><span className="eyebrow">{task ? "DETALHES DA TAREFA" : "UM NOVO PASSO"}</span><h2 id="task-dialog-title">{task ? "Editar tarefa" : "Nova tarefa"}</h2></div><button className="icon-button" aria-label="Fechar" onClick={onClose}><X size={19}/></button></header>
-      {!task && <div className="template-picker"><label className="field-label">Começar de um modelo<select value="" onChange={event => applyTemplate(event.target.value)}><option value="">Escolha um modelo salvo…</option>{templatesQuery.data?.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label><span>{templatesQuery.data?.length ?? 0} modelos</span></div>}
+      {!task && <div className="template-picker"><label className="field-label">Começar de um modelo<select value="" onChange={event => applyTemplate(event.target.value)}><option value="">Escolha um modelo…</option><optgroup label="Modelos prontos">{starterTemplates.map(model => <option key={model.key} value={model.key}>{model.name}</option>)}</optgroup>{Boolean(templatesQuery.data?.length) && <optgroup label="Meus modelos">{templatesQuery.data?.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</optgroup>}</select></label><span>{starterTemplates.length} prontos · {templatesQuery.data?.length ?? 0} salvos</span></div>}
       <form onSubmit={event => { event.preventDefault(); if (draft.title.trim()) onSave(draft, task?.id); }}>
         <label className="field-label">Título<input autoFocus required maxLength={240} placeholder="O que precisa ser feito?" value={draft.title} onChange={event => update("title", event.target.value)} /></label>
         <label className="field-label">Descrição <span className="optional">opcional</span><textarea rows={3} placeholder="Adicione um pouco mais de contexto…" value={draft.description} onChange={event => update("description", event.target.value)} /></label>
@@ -88,6 +96,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
           <label className="field-label">Prioridade<select value={draft.priority} onChange={event => update("priority", event.target.value as TaskDraft["priority"])}><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label></div>
         <div className="form-row"><label className="field-label">Categoria<select value={draft.categoryId ?? ""} onChange={event => update("categoryId", event.target.value ? Number(event.target.value) : null)}><option value="">Sem categoria</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
           <label className="field-label">Status<select value={draft.status} onChange={event => update("status", event.target.value as TaskDraft["status"])}><option value="todo">A fazer</option><option value="in_progress">Em andamento</option><option value="done">Concluída</option></select></label></div>
+        <label className="field-label">Lembrete<select value={draft.reminderMinutes ?? "none"} onChange={event => update("reminderMinutes", event.target.value === "none" ? null : Number(event.target.value))}><option value="none">Sem lembrete</option><option value={15}>15 minutos antes</option><option value={60}>1 hora antes</option><option value={1440}>1 dia antes</option><option value={10080}>1 semana antes</option></select></label>
 
         <section className="checklist-editor"><div className="checklist-heading"><div><b>Checklist</b><small>{task ? `${completeCount}/${checklistData.length} concluídas` : `${draft.checklist.length} subtarefas`}</small></div>{task && checklistData.length > 0 && <div className="checklist-progress"><i style={{ width: `${Math.round(completeCount / checklistData.length * 100)}%` }}/></div>}</div>
           {task ? <>{checklistData.map(item => <div className={`subtask-item ${item.done ? "subtask-done" : ""}`} key={item.id}><button type="button" className={`subtask-check ${item.done ? "checked" : ""}`} aria-label={item.done ? "Reabrir subtarefa" : "Concluir subtarefa"} onClick={() => updateSubtask.mutate({ id: item.id, done: !item.done })}>{item.done && <Check size={12}/>}</button><span>{item.title}</span><button type="button" className="subtask-delete" aria-label="Excluir subtarefa" onClick={() => deleteSubtask.mutate({ id: item.id })}><X size={14}/></button></div>)}<div className="subtask-add"><input placeholder="Adicionar uma subtarefa…" maxLength={240} value={subtaskInput} onChange={event => setSubtaskInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (subtaskInput.trim()) createSubtask.mutate({ taskId: task.id, titles: [subtaskInput.trim()] }); } }}/><button type="button" aria-label="Adicionar subtarefa" disabled={!subtaskInput.trim()} onClick={() => { if (subtaskInput.trim()) createSubtask.mutate({ taskId: task.id, titles: [subtaskInput.trim()] }); }}><Plus size={16}/></button></div></> : <>{draft.checklist.map((item, index) => <div className="subtask-item draft-subtask" key={`${item}-${index}`}><span className="subtask-check draft-check"/><span>{item}</span><button type="button" className="subtask-delete" aria-label={`Remover ${item}`} onClick={() => update("checklist", draft.checklist.filter((_, i) => i !== index))}><X size={14}/></button></div>)}<div className="subtask-add"><input placeholder="Adicionar subtarefa ao modelo…" maxLength={240} value={subtaskInput} onChange={event => setSubtaskInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addDraftSubtask(); } }}/><button type="button" aria-label="Adicionar subtarefa" disabled={!subtaskInput.trim()} onClick={addDraftSubtask}><Plus size={16}/></button></div></>}

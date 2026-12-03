@@ -5,9 +5,9 @@
 - [x] **Persistência full-stack:** tarefas e categorias armazenadas em MySQL provisionado, com migração Drizzle persistida e carregamento após recarregar.
 - [x] **Organização, filtros e busca:** agrupamentos Hoje, Amanhã, Esta semana, Atrasadas, Depois e Concluídas; filtros por prioridade/categoria e busca textual.
 - [x] **Categorias:** criar, editar e excluir categorias personalizadas com seletor de cores; dados vinculados à conta.
-- [x] **Dashboard diário:** resumo do dia, tarefas de hoje, contagem de atrasadas e tarefas de prioridade alta/urgente.
-- [x] **Assistente de organização:** inclusão de 2–30 tarefas em lote via lista, seguida de sugestão de organização por prioridade; sugestões para atrasos/prioridades; perguntas simples respondidas sobre tarefas de hoje, urgentes, atrasadas, amanhã e semana.
-- [x] **Lembretes:** indicadores visuais para tarefas atrasadas e notificações do navegador para vencimentos próximos e tarefas atrasadas, condicionadas à permissão; estado da permissão e explicação de limitações nas configurações.
+- [x] **Dashboard diário:** área “Resumo do Dia” com tarefas de hoje, contagem de atrasadas e tarefas de prioridade alta/urgente; sugestões automáticas e acionáveis, por exemplo informar quantas tarefas estão atrasadas e oferecer reorganização por prioridade.
+- [x] **Assistente de organização:** inclusão de 2–30 tarefas em lote via lista, seguida de sugestão de organização por prioridade; sugestões úteis para atrasos/prioridades; perguntas simples respondidas com base nas tarefas, incluindo “O que eu tenho para fazer hoje?”, tarefas urgentes/atrasadas, amanhã, semana e resumo da lista.
+- [x] **Lembretes:** indicadores visuais claros de atraso; notificações do navegador para vencimentos próximos e tarefas atrasadas quando autorizadas; permitir definir por tarefa sem lembrete ou lembrete 15 minutos, 1 hora, 1 dia ou 1 semana antes; estado de permissão e limitações explicadas nas configurações.
 - [x] **Preferências:** modo claro/escuro salvo no dispositivo, configurações de notificações e perfil conectado com ação para sair.
 - [x] **PWA e responsividade:** manifesto próprio, ícones, service worker e suporte à instalação; layout mobile-first responsivo com navegação inferior no celular.
 - [x] **Interface e idioma:** textos em português do Brasil, design minimalista, paleta suave violeta, tipografia DM Sans/Manrope, cartões arredondados e animações leves com respeito a movimento reduzido.

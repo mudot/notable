@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `reminderMinutes` int DEFAULT 15;
