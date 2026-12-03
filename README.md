@@ -4,32 +4,30 @@ Organizador pessoal de tarefas com assistente inteligente, persistência por con
 
 - `pnpm dev`: development server; honors `PORT` (default 3000).
 - `pnpm build` / `pnpm start`: build and serve `dist/index.js` and `dist/public/`.
-- Migrações: veja “Ambientes de Banco de Dados”; os comandos Drizzle são protegidos e usam somente `DEV_DATABASE_URL`.
+- Runtime: `SUPABASE_DATABASE_URL` usa o pooler Supabase; migrações Drizzle usam exclusivamente `SUPABASE_DIRECT_URL`.
 - `pnpm check` / `pnpm test`: types and application tests.
 
 ### Banco de dados
 
-O ambiente gerenciado do projeto utiliza **TiDB Cloud Serverless**, compatível com o protocolo MySQL (versão reportada: `8.0.11-TiDB-v8.5.3-serverless`). O schema e as migrações Drizzle usam o dialeto MySQL; a paridade com MySQL padrão é aproximada e recursos específicos do servidor devem ser validados. MariaDB local é usado somente em testes isolados de integração, não como substituto da validação de comportamentos exclusivos do TiDB.
+O código atual usa **PostgreSQL via Supabase**. A conexão de runtime usa o pooler de sessão; testes E2E usam PGlite em memória. O banco de produção legado continua no TiDB/MySQL e **não foi acessado nem migrado** nesta fase; não faça deploy desta versão até haver um plano e uma migração de produção aprovados.
 
-As migrações `0005_task_attachments.sql` e `0006_recurring_tasks.sql` foram aplicadas no TiDB compartilhado em 03/12/2026. O TiDB continua compartilhado entre Preview e a aplicação publicada; não o use como banco de desenvolvimento. O provisionamento do banco separado de desenvolvimento continua pendente (S.1.2).
+As migrações MySQL antigas em `drizzle/` são preservadas como histórico apenas. O baseline PostgreSQL ativo fica em `drizzle/postgres/`. Nunca aplique as migrações MySQL ao Supabase nem as migrações PostgreSQL ao TiDB.
 
 ## Ambientes de Banco de Dados
 
 **NUNCA rode migrações apontando para o banco de produção.** Não existe script de migração de produção neste repositório.
 
-`DATABASE_URL` continua sendo a variável de runtime da aplicação, preservando a configuração atual do Preview. `DEV_DATABASE_URL` é o único alvo aceito pelo Drizzle. `PROD_DATABASE_URL` é somente uma referência opcional para comparação/bloqueio: não é lida pelo runtime nem por scripts de migração. Configure `DEV_DATABASE_URL` para um banco separado (local ou uma instância de desenvolvimento); depois de provisioná-lo, configure também `DATABASE_URL` do ambiente de desenvolvimento para esse mesmo banco para que a aplicação use os dados isolados. Não copie valores reais de produção para arquivos versionados.
+Configure as variáveis apenas no ambiente local/DEV, sem incluir valores reais no Git:
 
-Exemplo local com MariaDB 10.11 via Docker (somente desenvolvimento):
+- `SUPABASE_DATABASE_URL`: conexão de runtime pelo pooler de sessão Supabase, normalmente porta **6543**, com `sslmode=require`.
+- `SUPABASE_DIRECT_URL`: conexão direta Supabase (`db.<projeto>.supabase.co`) ou Session Pooler (`*.pooler.supabase.com`) do projeto de desenvolvimento, sempre na porta **5432**; é o único alvo aceito pelo Drizzle para aplicar migrações.
+- `DATABASE_URL`: nome reservado pelo ambiente gerenciado Manus (banco legado MySQL); esta aplicação e o Drizzle **não leem nem usam** essa variável.
 
-```sh
-docker run --name notable-dev-db -e MARIADB_ROOT_PASSWORD=devroot -e MARIADB_DATABASE=notable_tasks_dev -e MARIADB_USER=notable -e MARIADB_PASSWORD=dev_password -p 3306:3306 -d mariadb:10.11
-```
+O `.env.example` contém apenas placeholders. No ambiente local, configure `SUPABASE_DATABASE_URL` para o pooler de runtime do projeto Supabase DEV e `SUPABASE_DIRECT_URL` para a conexão direta ou Session Pooler na porta 5432 do mesmo banco isolado. `server/db.ts` lê exclusivamente `SUPABASE_DATABASE_URL`; `drizzle.config.ts` e o wrapper de migrações leem exclusivamente `SUPABASE_DIRECT_URL`.
 
-No `.env` local, defina `DEV_DATABASE_URL=mysql://notable:dev_password@127.0.0.1:3306/notable_tasks_dev` e, para o runtime local, o mesmo destino em `DATABASE_URL`. `drizzle.config.ts` lê exclusivamente `DEV_DATABASE_URL`; não há fallback de migração para `DATABASE_URL`. `pnpm db:migrate` e `pnpm db:migrate:dev` aplicam migrações existentes; `pnpm db:push` e `pnpm db:push:dev` também geram schema e aplicam mudanças. Todos recusam `NODE_ENV=production`, exigem `DEV_DATABASE_URL`, recusam igualdade com `PROD_DATABASE_URL` e exigem confirmação explícita.
+**Migração DEV:** confirme que `SUPABASE_DIRECT_URL` aponta para o projeto Supabase DEV isolado e execute `pnpm run db:migrate:dev -- --confirm-dev` (ou `pnpm run db:migrate -- --confirm-dev`). Para sincronizar alterações do schema, use `pnpm run db:push:dev -- --confirm-dev`. Os comandos recusam execução sem `--confirm-dev`, com `NODE_ENV=production`, sem `SUPABASE_DIRECT_URL`, se a porta não for **5432** ou se o host não for um endpoint Supabase direto/Session Pooler. `SUPABASE_DATABASE_URL` e `DATABASE_URL` nunca são fallback para migrações; não há comando de migração de produção.
 
-Comando recomendado: `pnpm run db:migrate:dev -- --confirm-dev` (ou `pnpm run db:push:dev -- --confirm-dev` para geração + aplicação). Sem `--confirm-dev`, os comandos encerram sem executar Drizzle. Não configure a flag em `.env`; passe-a apenas no comando que você revisou e confirmou. Nunca use esses scripts para produção.
-
-Para habilitar os testes E2E isolados, defina `ATTACHMENT_E2E_ADMIN_URL` (e `GCAL_E2E_ADMIN_URL`, para os E2E existentes) para um servidor MariaDB exclusivamente local (`localhost`, `127.0.0.1` ou `::1`) com privilégios de criar e apagar bancos. A suíte cria nomes aleatórios, aplica todas as migrações, executa os casos e apaga o banco efêmero. Ela recusa URLs remotas.
+Os testes E2E criam uma instância PGlite independente por arquivo de teste, aplicam `drizzle/postgres/0000_postgres_baseline.sql` e não exigem Docker, Supabase ou variáveis de banco reais.
 
 ## Anexos de tarefas — configuração manual necessária
 
@@ -42,7 +40,7 @@ Nenhum projeto Supabase nem bucket foi criado automaticamente. Antes de ativar a
 
 A autorização é verificada pelo backend Express usando a sessão existente e `userId` do contexto; RLS do Supabase não é a fonte de verdade para autorizar esses acessos. O backend assina upload/download (5 minutos) com a service role, valida os metadados reais do objeto antes de confirmar, e mantém o bucket privado. O cliente envia o arquivo diretamente por `fetch` `PUT` para a signed URL. Sem `SUPABASE_URL`/service role configurados, a API responde “Recurso de anexos não configurado neste ambiente” e o botão de upload fica oculto.
 
-Pendências `pending` com mais de 24 horas podem ser limpas manualmente com `pnpm attachments:cleanup`, após configurar Supabase e `DATABASE_URL` no ambiente apropriado. Não há cron automático.
+Pendências `pending` com mais de 24 horas podem ser limpas manualmente com `pnpm attachments:cleanup`, após configurar Supabase e `SUPABASE_DATABASE_URL` no ambiente apropriado. Não há cron automático.
 
 ## Google Calendar
 
@@ -50,7 +48,7 @@ Para habilitar a conexão OAuth:
 
 1. No Google Cloud Console, habilite Google Calendar API e crie credenciais OAuth 2.0 do tipo **Aplicativo da Web**.
 2. Configure no `.env` do servidor `GOOGLE_CALENDAR_CLIENT_ID` e `GOOGLE_CALENDAR_CLIENT_SECRET`. Opcionalmente, defina `GOOGLE_CALENDAR_REDIRECT_URI`; caso contrário, a aplicação calcula `/api/calendar/google/callback` a partir do host. Cadastre essa URI exata como URI de redirecionamento autorizada.
-3. Antes de usar a integração em qualquer ambiente, aplique as migrações no banco de desenvolvimento isolado com `pnpm run db:migrate:dev -- --confirm-dev`; o Drizzle lê apenas `DEV_DATABASE_URL`. Não há comando de migração de produção.
+3. Antes de usar a integração em qualquer ambiente, aplique as migrações no banco de desenvolvimento isolado com `pnpm run db:migrate:dev -- --confirm-dev`; o Drizzle lê apenas `SUPABASE_DIRECT_URL`. Não há comando de migração de produção.
 4. Reinicie o servidor. O OAuth solicita somente `https://www.googleapis.com/auth/calendar.events`; access/refresh tokens são cifrados e mantidos no servidor. Nunca versione `.env` nem exponha o client secret no navegador.
 
 A exportação `.ics` das tarefas com data e hora é um fallback local e **não exige OAuth**. A duração padrão exportada é de 30 minutos.
@@ -67,7 +65,7 @@ O projeto foi renomeado de **Assistente de Tarefas** para **Notable Tasks**. O n
 
 ## Dívida técnica conhecida
 
-- O TiDB compartilhado continua sem isolamento estrito entre desenvolvimento e produção. As migrações `0005` e `0006` estão sincronizadas desde 03/12/2026; provisionar um banco separado de desenvolvimento continua no backlog S.1.2.
+- A migração do runtime de produção do TiDB legado para PostgreSQL permanece pendente; esta fase preparou somente o schema e o runtime de desenvolvimento, sem acesso ou alteração em produção.
 
 Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
 

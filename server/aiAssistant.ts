@@ -108,8 +108,8 @@ export async function chatWithTaskAssistant(userId: number, rawInput: unknown) {
       if (!parsed.success) continue;
       const categoryId = parsed.data.categoryId;
       if (categoryId && !ownedCategories.some(category => category.id === categoryId)) continue;
-      const [inserted] = await db.insert(tasks).values({ userId, title: parsed.data.title, description: parsed.data.description, dueAt: parsed.data.dueAt ? new Date(parsed.data.dueAt) : null, priority: parsed.data.priority, status: "todo", categoryId, reminderMinutes: 15 });
-      actionResults.push(`Tarefa criada: “${parsed.data.title}” (ID ${Number(inserted.insertId)}).`);
+      const [inserted] = await db.insert(tasks).values({ userId, title: parsed.data.title, description: parsed.data.description, dueAt: parsed.data.dueAt ? new Date(parsed.data.dueAt) : null, priority: parsed.data.priority, status: "todo", categoryId, reminderMinutes: 15 }).returning({ id: tasks.id });
+      actionResults.push(`Tarefa criada: “${parsed.data.title}” (ID ${inserted.id}).`);
     } else if (call.function.name === "update_task") {
       if (!explicitlyRequestsUpdate) { rejectedAction = true; continue; }
       const parsed = updateArgs.safeParse(args);

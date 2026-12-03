@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { execFileSync } from "node:child_process";
-import mysql from "mysql2/promise";
+import { createPgliteTestDb } from "./testDb";
 import { eq } from "drizzle-orm";
 import { appRouter } from "./routers";
-import { getDb, closeDbForTests } from "./db";
+import { closeDbForTests } from "./db";
 import { users, tasks, taskAttachments, googleCalendarConnections, taskCalendarEvents } from "../drizzle/schema";
 import { createTaskAttachmentService } from "./taskAttachments";
 import { syncTaskToGoogleCalendar, removeTaskFromGoogleCalendar } from "./googleCalendarService";
@@ -11,15 +10,11 @@ import { encryptGoogleToken, GOOGLE_CALENDAR_SCOPE } from "./googleCalendar";
 import type { TrpcContext } from "./_core/context";
 import { nextRecurrenceDate } from "../shared/taskRecurrence";
 
-const adminUrl = process.env.ATTACHMENT_E2E_ADMIN_URL;
-const describeDb = adminUrl ? describe : describe.skip;
+const describeDb = describe;
 const TEST_SECRET = "smoke-only-encryption-key";
 
-describeDb("Fumaça integrada da jornada Notable Tasks (MariaDB efêmero)", () => {
-  const databaseName = `notable_smoke_${process.pid}_${Date.now()}`;
-  let admin: mysql.Connection | undefined;
-  let inspector: mysql.Connection | undefined;
-  let db: NonNullable<Awaited<ReturnType<typeof getDb>>>;
+describeDb("Fumaça integrada da jornada Notable Tasks (PGlite em memória)", () => {
+  let db: Awaited<ReturnType<typeof createPgliteTestDb>>;
   let userId: number;
   let context: TrpcContext;
   let oldEnv: Record<string, string | undefined> = {};
@@ -31,42 +26,23 @@ describeDb("Fumaça integrada da jornada Notable Tasks (MariaDB efêmero)", () =
   async function reset() {
     await db.delete(taskCalendarEvents); await db.delete(taskAttachments); await db.delete(googleCalendarConnections); await db.delete(tasks); await db.delete(users);
     const openId = `smoke-${process.pid}-${Date.now()}`;
-    const [row] = await db.insert(users).values({ openId, name: "Smoke Test" }).$returningId();
+    const [row] = await db.insert(users).values({ openId, name: "Smoke Test" }).returning({ id: users.id });
     userId = row.id;
     context = { user: { id: userId, openId, name: "Smoke Test", email: null, loginMethod: "test", role: "user", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() }, req: { headers: {} } as TrpcContext["req"], res: {} as TrpcContext["res"] };
   }
 
   beforeAll(async () => {
-    if (!adminUrl) return;
-    const parsed = new URL(adminUrl);
-    if (!/^(localhost|127\.0\.0\.1|::1)$/.test(parsed.hostname)) throw new Error("ATTACHMENT_E2E_ADMIN_URL deve apontar somente para localhost.");
-    admin = await mysql.createConnection(adminUrl);
-    const adminBase = `${parsed.protocol}//${parsed.username}:${parsed.password}@${parsed.host}`;
-    try {
-      await admin.query(`CREATE DATABASE \`${databaseName}\``);
-      const testUrl = `${adminBase}/${databaseName}`;
-      for (const key of ["DATABASE_URL", "DEV_DATABASE_URL", "MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET"]) oldEnv[key] = process.env[key];
-      process.env.DATABASE_URL = testUrl; process.env.DEV_DATABASE_URL = testUrl; process.env.MANUS_JWT_SECRET = TEST_SECRET;
-      process.env.GOOGLE_CALENDAR_CLIENT_ID = "smoke-client"; process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "smoke-secret";
-      execFileSync("pnpm", ["run", "db:migrate:dev", "--", "--confirm-dev"], { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: testUrl, DEV_DATABASE_URL: testUrl }, stdio: "pipe" });
-      db = (await getDb())!;
-      inspector = await mysql.createConnection(testUrl);
-      await reset();
-    } catch (error) {
-      await closeDbForTests().catch(() => undefined);
-      await admin.query(`DROP DATABASE IF EXISTS \`${databaseName}\``).catch(() => undefined);
-      restoreEnv();
-      throw error;
-    }
-  }, 90_000);
+    for (const key of ["MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET"]) oldEnv[key] = process.env[key];
+    process.env.MANUS_JWT_SECRET = TEST_SECRET;
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = "smoke-client";
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "smoke-secret";
+    db = await createPgliteTestDb();
+    await reset();
+  }, 60_000);
 
   afterAll(async () => {
-    try { await inspector?.end(); await closeDbForTests().catch(() => undefined); }
-    finally {
-      if (admin) { try { await admin.query(`DROP DATABASE IF EXISTS \`${databaseName}\``); } finally { await admin.end(); } }
-      restoreEnv();
-      vi.unstubAllGlobals();
-    }
+    try { await closeDbForTests().catch(() => undefined); }
+    finally { restoreEnv(); vi.unstubAllGlobals(); }
   }, 30_000);
 
   it("cria recorrência, anexa arquivo, sincroniza, conclui e limpa evento remoto", async () => {
@@ -106,16 +82,16 @@ describeDb("Fumaça integrada da jornada Notable Tasks (MariaDB efêmero)", () =
   });
 
   it("mantém filha órfã segura ao excluir tarefa pai pela FK SET NULL", async () => {
-    const [parent] = await db.insert(tasks).values({ userId, title: "Pai", priority: "medium", status: "done" }).$returningId();
-    const [child] = await db.insert(tasks).values({ userId, title: "Filha", priority: "medium", status: "todo", parentTaskId: parent.id }).$returningId();
+    const [parent] = await db.insert(tasks).values({ userId, title: "Pai", priority: "medium", status: "done" }).returning({ id: tasks.id });
+    const [child] = await db.insert(tasks).values({ userId, title: "Filha", priority: "medium", status: "todo", parentTaskId: parent.id }).returning({ id: tasks.id });
     await db.delete(tasks).where(eq(tasks.id, parent.id));
     const [survivor] = await db.select().from(tasks).where(eq(tasks.id, child.id));
     expect(survivor).toMatchObject({ title: "Filha", parentTaskId: null });
   });
 
   it("impede que um usuário sincronize a tarefa pertencente a outra conta", async () => {
-    const [other] = await db.insert(users).values({ openId: `other-${Date.now()}` }).$returningId();
-    const [task] = await db.insert(tasks).values({ userId: other.id, title: "Privada", dueAt: new Date("2026-12-12T10:00:00Z"), priority: "medium", status: "todo" }).$returningId();
+    const [other] = await db.insert(users).values({ openId: `other-${Date.now()}` }).returning({ id: tasks.id });
+    const [task] = await db.insert(tasks).values({ userId: other.id, title: "Privada", dueAt: new Date("2026-12-12T10:00:00Z"), priority: "medium", status: "todo" }).returning({ id: tasks.id });
     const fetchMock = vi.fn();
     await expect(syncTaskToGoogleCalendar(userId, task.id, { fetchImpl: fetchMock as typeof fetch })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(fetchMock).not.toHaveBeenCalled();

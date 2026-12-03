@@ -47,7 +47,7 @@ export function registerGoogleCalendarOAuthRoutes(app: Express) {
       const [existing] = await db.select().from(googleCalendarConnections).where(eq(googleCalendarConnections.userId, user.id)).limit(1);
       const refreshToken = tokens.refreshToken ?? (existing ? decryptGoogleToken(existing.refreshTokenCiphertext) : undefined);
       if (!refreshToken) { redirectWithResult(res, "error"); return; }
-      await db.insert(googleCalendarConnections).values({ userId: user.id, accessTokenCiphertext: encryptGoogleToken(tokens.accessToken), refreshTokenCiphertext: encryptGoogleToken(refreshToken), expiresAt: new Date(Date.now() + tokens.expiresIn * 1000), scope: tokens.scope }).onDuplicateKeyUpdate({ set: { accessTokenCiphertext: encryptGoogleToken(tokens.accessToken), refreshTokenCiphertext: encryptGoogleToken(refreshToken), expiresAt: new Date(Date.now() + tokens.expiresIn * 1000), scope: tokens.scope } });
+      await db.insert(googleCalendarConnections).values({ userId: user.id, accessTokenCiphertext: encryptGoogleToken(tokens.accessToken), refreshTokenCiphertext: encryptGoogleToken(refreshToken), expiresAt: new Date(Date.now() + tokens.expiresIn * 1000), scope: tokens.scope }).onConflictDoUpdate({ target: googleCalendarConnections.userId, set: { accessTokenCiphertext: encryptGoogleToken(tokens.accessToken), refreshTokenCiphertext: encryptGoogleToken(refreshToken), expiresAt: new Date(Date.now() + tokens.expiresIn * 1000), scope: tokens.scope } });
       redirectWithResult(res, "connected");
     } catch (error) {
       console.error("[Google Calendar] OAuth callback failed:", error instanceof Error ? error.message : "unknown error");

@@ -1,16 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import mysql from "mysql2/promise";
-import { drizzle } from "drizzle-orm/mysql2";
-import { eq } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { taskAttachments, tasks, users } from "../drizzle/schema";
 import { createTaskAttachmentService, MAX_ACCOUNT_ATTACHMENT_BYTES, type AllowedAttachmentMimeType } from "./taskAttachments";
-import { getDb } from "./db";
+import { closeDbForTests } from "./db";
+import { createPgliteTestDb } from "./testDb";
 
-const adminUrl = process.env.ATTACHMENT_E2E_ADMIN_URL;
-const describeE2E = adminUrl ? describe : describe.skip;
+const describeE2E = describe;
 type MockObject = { name: string; metadata: { size: number; mimetype: string; contentLength: number } };
 
 function createMockSupabase() {
@@ -36,12 +33,8 @@ function createMockSupabase() {
   return { client, objects, remove, createSignedUploadUrl, list, createSignedUrl };
 }
 
-describeE2E("Anexos E2E (MariaDB efêmero; SDK/fetch Supabase mockados)", () => {
-  const databaseName = `notable_attachments_e2e_${process.pid}_${Date.now()}`;
-  let admin: mysql.Connection | undefined;
-  let testServer: mysql.Connection | undefined;
-  let pool: mysql.Pool | undefined;
-  let db: NonNullable<Awaited<ReturnType<typeof getDb>>>;
+describeE2E("Anexos E2E (PGlite em memória; SDK/fetch Supabase mockados)", () => {
+  let db: Awaited<ReturnType<typeof createPgliteTestDb>>;
   let service: ReturnType<typeof createTaskAttachmentService>;
   let supabase: ReturnType<typeof createMockSupabase>;
   let userA: number;
@@ -81,45 +74,25 @@ describeE2E("Anexos E2E (MariaDB efêmero; SDK/fetch Supabase mockados)", () => 
   }
 
   async function countAttachments(userId: number) {
-    const [rows] = await testServer!.query("SELECT COUNT(*) AS count FROM task_attachments WHERE userId = ?", [userId]) as [{ count: number }[], unknown];
-    return Number(rows[0]?.count ?? 0);
+    const [row] = await db.select({ value: count() }).from(taskAttachments).where(eq(taskAttachments.userId, userId));
+    return Number(row?.value ?? 0);
   }
 
   beforeAll(async () => {
-    if (!adminUrl) return;
-    const parsed = new URL(adminUrl);
-    if (!/^(localhost|127\.0\.0\.1|::1)$/.test(parsed.hostname)) throw new Error("ATTACHMENT_E2E_ADMIN_URL deve apontar somente para localhost.");
-    admin = await mysql.createConnection(adminUrl);
-    try {
-      await admin.query(`CREATE DATABASE \`${databaseName}\``);
-      const testUrl = `${parsed.protocol}//${parsed.username}:${parsed.password}@${parsed.host}/${databaseName}`;
-      execFileSync("pnpm", ["run", "db:migrate:dev", "--", "--confirm-dev"], {
-        cwd: process.cwd(),
-        env: { ...process.env, DATABASE_URL: testUrl, DEV_DATABASE_URL: testUrl },
-        stdio: "pipe",
-      });
-      pool = mysql.createPool(testUrl);
-      db = drizzle(pool) as unknown as NonNullable<Awaited<ReturnType<typeof getDb>>>;
-      testServer = await mysql.createConnection(testUrl);
-    } catch (error) {
-      await pool?.end().catch(() => undefined);
-      await testServer?.end().catch(() => undefined);
-      await admin.query(`DROP DATABASE IF EXISTS \`${databaseName}\``).catch(() => undefined);
-      throw error;
-    }
-  }, 90_000);
+    db = await createPgliteTestDb();
+  }, 60_000);
 
   beforeEach(async () => {
     if (!db) return;
     await db.delete(taskAttachments);
     await db.delete(tasks);
     await db.delete(users);
-    const [a] = await db.insert(users).values({ openId: `attach-a-${randomUUID()}` }).$returningId();
-    const [b] = await db.insert(users).values({ openId: `attach-b-${randomUUID()}` }).$returningId();
+    const [a] = await db.insert(users).values({ openId: `attach-a-${randomUUID()}` }).returning({ id: users.id });
+    const [b] = await db.insert(users).values({ openId: `attach-b-${randomUUID()}` }).returning({ id: users.id });
     userA = a.id;
     userB = b.id;
-    const [ta] = await db.insert(tasks).values({ userId: userA, title: "Tarefa A", priority: "medium", status: "todo" }).$returningId();
-    const [tb] = await db.insert(tasks).values({ userId: userB, title: "Tarefa B", priority: "medium", status: "todo" }).$returningId();
+    const [ta] = await db.insert(tasks).values({ userId: userA, title: "Tarefa A", priority: "medium", status: "todo" }).returning({ id: tasks.id });
+    const [tb] = await db.insert(tasks).values({ userId: userB, title: "Tarefa B", priority: "medium", status: "todo" }).returning({ id: tasks.id });
     taskA = ta.id;
     taskB = tb.id;
     supabase = createMockSupabase();
@@ -127,15 +100,7 @@ describeE2E("Anexos E2E (MariaDB efêmero; SDK/fetch Supabase mockados)", () => 
   });
 
   afterAll(async () => {
-    try {
-      await testServer?.end();
-      await pool?.end();
-    } finally {
-      if (admin) {
-        try { await admin.query(`DROP DATABASE IF EXISTS \`${databaseName}\``); }
-        finally { await admin.end(); }
-      }
-    }
+    await closeDbForTests().catch(() => undefined);
   }, 30_000);
 
   it("cria reserva pending sem TTL configurável de upload; PUT envia Content-Type idêntico", async () => {

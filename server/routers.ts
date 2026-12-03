@@ -137,8 +137,8 @@ export const appRouter = router({
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
       const prepared = withInitialRecurrence(input);
-      const [result] = await db.insert(tasks).values({ ...prepared, userId: ctx.user.id, description: prepared.description ?? null, dueAt: prepared.dueAt ?? null, categoryId: prepared.categoryId ?? null });
-      return { id: Number(result.insertId) };
+      const [result] = await db.insert(tasks).values({ ...prepared, userId: ctx.user.id, description: prepared.description ?? null, dueAt: prepared.dueAt ?? null, categoryId: prepared.categoryId ?? null }).returning({ id: tasks.id });
+      return { id: result.id };
     }),
     createMany: protectedProcedure.input(z.array(taskFields).min(2).max(30)).mutation(async ({ ctx, input }) => {
       const db = await database();
@@ -163,9 +163,9 @@ export const appRouter = router({
         if (existing.status !== "done" && input.status === "done" && recurrenceRule && input.dueAt) {
           const nextDueAt = nextRecurrenceDate(recurrenceRule, input.dueAt);
           if (nextDueAt) {
-            const [created] = await tx.insert(tasks).values({ userId: existing.userId, categoryId: input.categoryId ?? null, title: input.title, description: input.description ?? null, dueAt: nextDueAt, reminderMinutes: input.reminderMinutes, priority: input.priority, status: "todo", recurrenceRule: nextInstanceRule(recurrenceRule), parentTaskId: existing.id });
+            const [created] = await tx.insert(tasks).values({ userId: existing.userId, categoryId: input.categoryId ?? null, title: input.title, description: input.description ?? null, dueAt: nextDueAt, reminderMinutes: input.reminderMinutes, priority: input.priority, status: "todo", recurrenceRule: nextInstanceRule(recurrenceRule), parentTaskId: existing.id }).returning({ id: tasks.id });
             const priorSubtasks = await tx.select({ title: subtasks.title }).from(subtasks).where(and(eq(subtasks.taskId, existing.id), eq(subtasks.userId, ctx.user.id)));
-            if (priorSubtasks.length) await tx.insert(subtasks).values(priorSubtasks.map(item => ({ taskId: Number(created.insertId), userId: ctx.user.id, title: item.title, done: false })));
+            if (priorSubtasks.length) await tx.insert(subtasks).values(priorSubtasks.map(item => ({ taskId: created.id, userId: ctx.user.id, title: item.title, done: false })));
           }
         }
         return { success: true };
@@ -185,10 +185,10 @@ export const appRouter = router({
           userId: task.userId, categoryId: task.categoryId, title: task.title, description: task.description,
           dueAt: nextDueAt, reminderMinutes: task.reminderMinutes, priority: task.priority, status: "todo",
           recurrenceRule: nextInstanceRule(task.recurrenceRule), parentTaskId: task.id,
-        });
+        }).returning({ id: tasks.id });
         const priorSubtasks = await tx.select({ title: subtasks.title }).from(subtasks)
           .where(and(eq(subtasks.taskId, task.id), eq(subtasks.userId, ctx.user.id)));
-        if (priorSubtasks.length) await tx.insert(subtasks).values(priorSubtasks.map(item => ({ taskId: Number(created.insertId), userId: ctx.user.id, title: item.title, done: false })));
+        if (priorSubtasks.length) await tx.insert(subtasks).values(priorSubtasks.map(item => ({ taskId: created.id, userId: ctx.user.id, title: item.title, done: false })));
         return { success: true, nextCreated: true };
       });
     }),
@@ -235,8 +235,8 @@ export const appRouter = router({
     create: protectedProcedure.input(templateFields).mutation(async ({ ctx, input }) => {
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
-      const [result] = await db.insert(taskTemplates).values({ ...input, userId: ctx.user.id, description: input.description ?? null, categoryId: input.categoryId ?? null, checklist: JSON.stringify(input.checklist) });
-      return { id: Number(result.insertId) };
+      const [result] = await db.insert(taskTemplates).values({ ...input, userId: ctx.user.id, description: input.description ?? null, categoryId: input.categoryId ?? null, checklist: JSON.stringify(input.checklist) }).returning({ id: taskTemplates.id });
+      return { id: result.id };
     }),
     delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();
@@ -258,8 +258,8 @@ export const appRouter = router({
     }),
     create: protectedProcedure.input(categoryFields).mutation(async ({ ctx, input }) => {
       const db = await database();
-      const [result] = await db.insert(categories).values({ ...input, userId: ctx.user.id });
-      return { id: Number(result.insertId) };
+      const [result] = await db.insert(categories).values({ ...input, userId: ctx.user.id }).returning({ id: categories.id });
+      return { id: result.id };
     }),
     update: protectedProcedure.input(categoryFields.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();

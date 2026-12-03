@@ -18,7 +18,7 @@ vi.mock("./db", () => ({ getDb: mocks.getDb }));
 import { chatWithTaskAssistant } from "./aiAssistant";
 
 function makeDb(taskRows: Array<Record<string, unknown>> = [], categoryRows: Array<Record<string, unknown>> = []) {
-  const insertValues = vi.fn().mockResolvedValue([{ insertId: 83 }]);
+  const insertValues = vi.fn(() => ({ returning: async () => [{ id: 83 }] }));
   const updateWhere = vi.fn().mockResolvedValue([]);
   const db = {
     select: vi.fn(() => ({

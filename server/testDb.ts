@@ -1,0 +1,21 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import * as schema from "../drizzle/schema";
+import { installDbForTests, type TestDatabase } from "./db";
+
+/** Each E2E suite gets a fresh in-memory PostgreSQL-compatible database and baseline. */
+export async function createPgliteTestDb(): Promise<TestDatabase> {
+  const client = new PGlite();
+  try {
+    const migration = await readFile(resolve(process.cwd(), "drizzle/postgres/0000_postgres_baseline.sql"), "utf8");
+    await client.exec(migration.replace(/--> statement-breakpoint/g, ""));
+    const database = drizzle(client, { schema });
+    installDbForTests(database as unknown as TestDatabase, () => client.close());
+    return database as unknown as TestDatabase;
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
+}

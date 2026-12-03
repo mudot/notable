@@ -1,74 +1,46 @@
 import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/mysql2";
-import mysql from "mysql2/promise";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import { InsertUser, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
-// The managed database closes a connection after about 340 seconds without
-// traffic, and TCP keep-alive does not prevent it. Keep this pool when changing
-// the file: it closes idle connections first, so a request after a quiet period
-// does not pick up a connection the server already dropped.
-const IDLE_TIMEOUT_MS = 240_000;
-const CONNECTION_LOST_CODES = new Set(["PROTOCOL_CONNECTION_LOST", "ECONNRESET", "EPIPE"]);
-
-function isConnectionLost(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && CONNECTION_LOST_CODES.has(code);
-}
-
-function isReadStatement(query: unknown): boolean {
-  const sql = typeof query === "string" ? query : (query as { sql?: unknown } | null)?.sql;
-  return typeof sql === "string" && /^\s*(select|show)\b/i.test(sql);
-}
-
-let _pool: mysql.Pool | null = null;
-function createDb(uri: string) {
-  const pool = mysql.createPool({
-    uri,
-    connectionLimit: 10,
-    // mysql2 closes idle connections only when maxIdle is below connectionLimit.
-    maxIdle: 5,
-    idleTimeout: IDLE_TIMEOUT_MS,
-  });
-  _pool = pool;
-
-  // Retry a read once on another connection when its connection was lost.
-  // Writes are not retried: a lost connection cannot tell whether they applied.
-  for (const method of ["query", "execute"] as const) {
-    const run = pool[method].bind(pool) as (...args: unknown[]) => Promise<unknown>;
-    const runWithRetry = async (...args: unknown[]) => {
-      try {
-        return await run(...args);
-      } catch (error) {
-        if (!isReadStatement(args[0]) || !isConnectionLost(error)) throw error;
-        return run(...args);
-      }
-    };
-    Object.assign(pool, { [method]: runWithRetry });
-  }
-
-  return drizzle(pool);
+let _client: ReturnType<typeof postgres> | null = null;
+function createDb(connectionString: string) {
+  const client = postgres(connectionString, { prepare: false });
+  _client = client;
+  return drizzle(client);
 }
 
 let _db: ReturnType<typeof createDb> | null = null;
+let _testDbCloser: (() => Promise<void>) | null = null;
+export type TestDatabase = NonNullable<typeof _db>;
 
-// Lazily create the drizzle instance so local tooling can run without a DB.
+// Lazily create the Drizzle instance so local tooling can run without a DB.
 export async function getDb() {
-  if (!_db && process.env.DATABASE_URL) {
+  const connectionString = process.env.SUPABASE_DATABASE_URL;
+  if (!_db && connectionString) {
     try {
-      _db = createDb(process.env.DATABASE_URL);
+      _db = createDb(connectionString);
     } catch (error) {
-      console.warn("[Database] Failed to connect:", error);
+      console.warn("[Database] Failed to connect:", error instanceof Error ? error.message : "unknown error");
       _db = null;
     }
   }
   return _db;
 }
 
+export function installDbForTests(db: TestDatabase, close: () => Promise<void>) {
+  if (process.env.NODE_ENV !== "test") throw new Error("installDbForTests só pode ser usado em NODE_ENV=test");
+  _db = db;
+  _testDbCloser = close;
+}
+
 export async function closeDbForTests() {
   if (process.env.NODE_ENV !== "test") throw new Error("closeDbForTests só pode ser usado em NODE_ENV=test");
-  await _pool?.end();
-  _pool = null;
+  await _testDbCloser?.();
+  _testDbCloser = null;
+  await _client?.end({ timeout: 5 });
+  _client = null;
   _db = null;
 }
 
@@ -121,7 +93,8 @@ export async function upsertUser(user: InsertUser): Promise<void> {
       updateSet.lastSignedIn = new Date();
     }
 
-    await db.insert(users).values(values).onDuplicateKeyUpdate({
+    await db.insert(users).values(values).onConflictDoUpdate({
+      target: users.openId,
       set: updateSet,
     });
   } catch (error) {

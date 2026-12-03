@@ -1,101 +1,120 @@
-import { bigint, int, mysqlEnum, mysqlTable, text, timestamp, varchar, datetime, index, boolean, uniqueIndex, json, type AnyMySqlColumn } from "drizzle-orm/mysql-core";
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import type { TaskRecurrenceRule } from "../shared/taskRecurrence";
 
-export const users = mysqlTable("users", {
-  id: int("id").autoincrement().primaryKey(),
+export const userRoleEnum = pgEnum("user_role", ["user", "admin"]);
+export const taskPriorityEnum = pgEnum("task_priority", ["low", "medium", "high", "urgent"]);
+export const taskStatusEnum = pgEnum("task_status", ["todo", "in_progress", "done"]);
+export const attachmentStatusEnum = pgEnum("attachment_status", ["pending", "confirmed"]);
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   name: text("name"),
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
-  role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
+  role: userRoleEnum("role").default("user").notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
+  lastSignedIn: timestamp("lastSignedIn", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 });
 
-export const categories = mysqlTable("categories", {
-  id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+export const categories = pgTable("categories", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   name: varchar("name", { length: 80 }).notNull(),
   color: varchar("color", { length: 24 }).notNull().default("#8B7CE8"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerIdx: index("categories_user_id_idx").on(table.userId) }));
 
-export const tasks = mysqlTable("tasks", {
-  id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
-  categoryId: int("categoryId").references(() => categories.id, { onDelete: "set null" }),
+export const tasks = pgTable("tasks", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  categoryId: integer("categoryId").references(() => categories.id, { onDelete: "set null" }),
   title: varchar("title", { length: 240 }).notNull(),
   description: text("description"),
-  dueAt: datetime("dueAt", { mode: "date" }),
-  reminderMinutes: int("reminderMinutes").default(15),
-  priority: mysqlEnum("priority", ["low", "medium", "high", "urgent"]).default("medium").notNull(),
-  status: mysqlEnum("status", ["todo", "in_progress", "done"]).default("todo").notNull(),
-  recurrenceRule: json("recurrenceRule").$type<TaskRecurrenceRule | null>(),
-  parentTaskId: int("parentTaskId").references((): AnyMySqlColumn => tasks.id, { onDelete: "set null" }),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  dueAt: timestamp("dueAt", { withTimezone: true, mode: "date" }),
+  reminderMinutes: integer("reminderMinutes").default(15),
+  priority: taskPriorityEnum("priority").default("medium").notNull(),
+  status: taskStatusEnum("status").default("todo").notNull(),
+  recurrenceRule: jsonb("recurrenceRule").$type<TaskRecurrenceRule | null>(),
+  parentTaskId: integer("parentTaskId").references((): AnyPgColumn => tasks.id, { onDelete: "set null" }),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
 }, table => ({ ownerIdx: index("tasks_user_id_idx").on(table.userId), dueIdx: index("tasks_due_at_idx").on(table.dueAt), parentIdx: index("tasks_parent_task_id_idx").on(table.parentTaskId) }));
 
-export const subtasks = mysqlTable("subtasks", {
-  id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
-  taskId: int("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+export const subtasks = pgTable("subtasks", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  taskId: integer("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
   title: varchar("title", { length: 240 }).notNull(),
   done: boolean("done").default(false).notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ taskIdx: index("subtasks_task_id_idx").on(table.taskId), ownerIdx: index("subtasks_user_id_idx").on(table.userId) }));
 
-export const taskTemplates = mysqlTable("task_templates", {
-  id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
-  categoryId: int("categoryId").references(() => categories.id, { onDelete: "set null" }),
+export const taskTemplates = pgTable("task_templates", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  categoryId: integer("categoryId").references(() => categories.id, { onDelete: "set null" }),
   name: varchar("name", { length: 120 }).notNull(),
   title: varchar("title", { length: 240 }).notNull(),
   description: text("description"),
-  priority: mysqlEnum("priority", ["low", "medium", "high", "urgent"]).default("medium").notNull(),
+  priority: taskPriorityEnum("priority").default("medium").notNull(),
   checklist: text("checklist"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerIdx: index("task_templates_user_id_idx").on(table.userId) }));
 
-export const googleCalendarConnections = mysqlTable("google_calendar_connections", {
-  id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+export const googleCalendarConnections = pgTable("google_calendar_connections", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   accessTokenCiphertext: text("accessTokenCiphertext").notNull(),
   refreshTokenCiphertext: text("refreshTokenCiphertext").notNull(),
-  expiresAt: datetime("expiresAt", { mode: "date" }).notNull(),
+  expiresAt: timestamp("expiresAt", { withTimezone: true, mode: "date" }).notNull(),
   scope: varchar("scope", { length: 512 }).notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
 }, table => ({ userUnique: uniqueIndex("google_calendar_connections_user_unique").on(table.userId) }));
 
-export const taskCalendarEvents = mysqlTable("task_calendar_events", {
-  id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
-  taskId: int("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+export const taskCalendarEvents = pgTable("task_calendar_events", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  taskId: integer("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
   eventId: varchar("eventId", { length: 512 }).notNull(),
   syncedTitle: varchar("syncedTitle", { length: 240 }).notNull(),
   syncedDescription: text("syncedDescription"),
-  syncedStartAt: datetime("syncedStartAt", { mode: "date" }).notNull(),
-  syncedEndAt: datetime("syncedEndAt", { mode: "date" }).notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  syncedStartAt: timestamp("syncedStartAt", { withTimezone: true, mode: "date" }).notNull(),
+  syncedEndAt: timestamp("syncedEndAt", { withTimezone: true, mode: "date" }).notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
 }, table => ({
   userTaskUnique: uniqueIndex("task_calendar_events_user_task_unique").on(table.userId, table.taskId),
   ownerIdx: index("task_calendar_events_user_id_idx").on(table.userId),
 }));
 
-export const taskAttachments = mysqlTable("task_attachments", {
+export const taskAttachments = pgTable("task_attachments", {
   id: varchar("id", { length: 36 }).primaryKey(),
-  taskId: int("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
-  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  taskId: integer("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   storagePath: varchar("storagePath", { length: 512 }).notNull().unique(),
   originalName: varchar("originalName", { length: 255 }).notNull(),
   mimeType: varchar("mimeType", { length: 127 }).notNull(),
   sizeBytes: bigint("sizeBytes", { mode: "number" }).notNull(),
-  status: mysqlEnum("status", ["pending", "confirmed"]).default("pending").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  status: attachmentStatusEnum("status").default("pending").notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({
   taskIdx: index("task_attachments_task_id_idx").on(table.taskId),
   ownerIdx: index("task_attachments_user_id_idx").on(table.userId),

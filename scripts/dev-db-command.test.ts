@@ -9,8 +9,10 @@ function run(args: string[], env: Record<string, string | undefined>) {
   catch (e) { return String((e as { stderr?: Buffer }).stderr?.toString() ?? e); }
 }
 describe("guardas de migração de desenvolvimento", () => {
-  it("recusa sem confirmação explícita", () => expect(run([], { DEV_DATABASE_URL: "mysql://u:p@127.0.0.1/dev", NODE_ENV: "test" })).toContain("--confirm-dev"));
-  it("recusa NODE_ENV=production mesmo com confirmação", () => expect(run(["--confirm-dev"], { DEV_DATABASE_URL: "mysql://u:p@127.0.0.1/dev", NODE_ENV: "production" })).toContain("NODE_ENV=production"));
-  it("recusa sem DEV_DATABASE_URL e não usa DATABASE_URL como fallback", () => expect(run(["--confirm-dev"], { DATABASE_URL: "mysql://u:p@127.0.0.1/prod", DEV_DATABASE_URL: "", NODE_ENV: "test" })).toContain("DEV_DATABASE_URL não definida"));
-  it("recusa destino igual a PROD_DATABASE_URL", () => expect(run(["--confirm-dev"], { DEV_DATABASE_URL: "mysql://u:p@127.0.0.1/prod", PROD_DATABASE_URL: "mysql://readonly:secret@127.0.0.1/prod", NODE_ENV: "test" })).toContain("mesmo destino"));
+  const direct = "postgresql://u:p@db.dev-project.supabase.co:5432/postgres?sslmode=require";
+  it("recusa sem confirmação explícita", () => expect(run([], { SUPABASE_DIRECT_URL: direct, NODE_ENV: "test" })).toContain("--confirm-dev"));
+  it("recusa NODE_ENV=production mesmo com confirmação", () => expect(run(["--confirm-dev"], { SUPABASE_DIRECT_URL: direct, NODE_ENV: "production" })).toContain("NODE_ENV=production"));
+  it("recusa sem SUPABASE_DIRECT_URL e não usa outras URLs como fallback", () => expect(run(["--confirm-dev"], { DATABASE_URL: "mysql://u:p@127.0.0.1/prod", SUPABASE_DATABASE_URL: "postgresql://u:p@db.runtime.supabase.co:6543/postgres", SUPABASE_DIRECT_URL: "", NODE_ENV: "test" })).toContain("SUPABASE_DIRECT_URL não definida"));
+  it("recusa pooler na porta 6543 como alvo de migração", () => expect(run(["--confirm-dev"], { SUPABASE_DIRECT_URL: "postgresql://u:p@aws-0.pooler.supabase.com:6543/postgres", NODE_ENV: "test" })).toContain("porta 5432"));
+  it("recusa URLs que não apontam para host Supabase ou Session Pooler", () => expect(run(["--confirm-dev"], { SUPABASE_DIRECT_URL: "postgresql://u:p@localhost:5432/postgres", NODE_ENV: "test" })).toContain("Session Pooler"));
 });

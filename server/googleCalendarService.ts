@@ -76,7 +76,7 @@ export async function syncTaskToGoogleCalendar(userId: number, taskId: number, i
   const eventId = mapping?.eventId ?? payload.id;
   if (!eventId) throw new TRPCError({ code: "BAD_GATEWAY", message: "O Google Calendar não retornou o identificador do evento." });
   const values = createTaskEventMapping({ ...snapshot, eventId });
-  await db.insert(taskCalendarEvents).values(values).onDuplicateKeyUpdate({ set: values });
+  await db.insert(taskCalendarEvents).values(values).onConflictDoUpdate({ target: [taskCalendarEvents.userId, taskCalendarEvents.taskId], set: values });
   return { success: true, eventId, updated: Boolean(mapping) };
 }
 export async function removeTaskFromGoogleCalendar(userId: number, taskId: number, io?: FetchIO) {

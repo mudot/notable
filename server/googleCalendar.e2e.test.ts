@@ -1,26 +1,21 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import { createServer, type Server } from "node:http";
-import { execFileSync } from "node:child_process";
-import mysql from "mysql2/promise";
-import { eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { users, tasks, googleCalendarConnections, taskCalendarEvents } from "../drizzle/schema";
 import { registerGoogleCalendarOAuthRoutes, GOOGLE_OAUTH_STATE_COOKIE } from "./googleCalendarOAuth";
 import { COOKIE_NAME } from "../shared/const";
 import { sdk } from "./_core/sdk";
 import { encryptGoogleToken, decryptGoogleToken, GOOGLE_CALENDAR_SCOPE } from "./googleCalendar";
 import { disconnectGoogleCalendar, removeTaskFromGoogleCalendar } from "./googleCalendarService";
-import { closeDbForTests, getDb } from "./db";
+import { closeDbForTests } from "./db";
+import { createPgliteTestDb } from "./testDb";
 
-const adminUrl = process.env.GCAL_E2E_ADMIN_URL;
-const enabled = Boolean(adminUrl);
-const describeE2E = enabled ? describe : describe.skip;
+const describeE2E = describe;
 const TEST_SECRET = "e2e-only-token-key";
 
-describeE2E("Google Calendar E2E (MariaDB efêmero; fetch Google mockado)", () => {
-  let databaseName = `notable_calendar_e2e_${process.pid}_${Date.now()}`;
-  let admin: mysql.Connection;
-  let db: NonNullable<Awaited<ReturnType<typeof getDb>>>;
+describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", () => {
+  let db: Awaited<ReturnType<typeof createPgliteTestDb>>;
   let appServer: Server;
   let appOrigin: string;
   let userA: number;
@@ -29,17 +24,12 @@ describeE2E("Google Calendar E2E (MariaDB efêmero; fetch Google mockado)", () =
   let openIdB: string;
   let previousEnv: Record<string, string | undefined> = {};
   const nativeFetch = globalThis.fetch;
-  let testServer: mysql.Connection;
 
 
   async function countConnections(userId?: number) {
-    const [rows] = await testServer.query(
-      userId === undefined
-        ? "SELECT COUNT(*) AS count FROM google_calendar_connections"
-        : "SELECT COUNT(*) AS count FROM google_calendar_connections WHERE userId = ?",
-      userId === undefined ? [] : [userId],
-    ) as [{ count: number }[], unknown];
-    return Number(rows[0]?.count ?? 0);
+    const query = db.select({ value: count() }).from(googleCalendarConnections);
+    const [row] = userId === undefined ? await query : await query.where(eq(googleCalendarConnections.userId, userId));
+    return Number(row?.value ?? 0);
   }
 
   async function createConnection(userId: number) {
@@ -65,44 +55,19 @@ describeE2E("Google Calendar E2E (MariaDB efêmero; fetch Google mockado)", () =
   }
 
   beforeAll(async () => {
-    if (!adminUrl) return;
-    const adminConnectionUrl = new URL(adminUrl);
-    if (!/^(localhost|127\.0\.0\.1|::1)$/.test(adminConnectionUrl.hostname)) {
-      throw new Error("GCAL_E2E_ADMIN_URL deve apontar exclusivamente para localhost; refusing non-local E2E database");
-    }
-    const adminBase = `${adminConnectionUrl.protocol}//${adminConnectionUrl.username}:${adminConnectionUrl.password}@${adminConnectionUrl.host}`;
-    admin = await mysql.createConnection(adminUrl);
-    try {
-      await admin.query(`CREATE DATABASE \`${databaseName}\``);
-      const testUrl = `${adminBase}/${databaseName}`;
-      for (const key of ["DATABASE_URL", "DEV_DATABASE_URL", "MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
-      process.env.DATABASE_URL = testUrl;
-      process.env.DEV_DATABASE_URL = testUrl;
-      process.env.MANUS_JWT_SECRET = TEST_SECRET;
-      process.env.GOOGLE_CALENDAR_CLIENT_ID = "e2e-client";
-      process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "e2e-secret";
-      process.env.GOOGLE_CALENDAR_REDIRECT_URI = "https://notable.test/api/calendar/google/callback";
-      execFileSync("pnpm", ["run", "db:migrate:dev", "--", "--confirm-dev"], {
-        cwd: process.cwd(),
-        env: { ...process.env, DATABASE_URL: testUrl, DEV_DATABASE_URL: testUrl },
-        stdio: "pipe",
-      });
-      db = (await getDb())!;
-      testServer = await mysql.createConnection(testUrl);
-
-      const app = express();
-      registerGoogleCalendarOAuthRoutes(app);
-      appServer = createServer(app);
-      await new Promise<void>(resolve => appServer.listen(0, "127.0.0.1", resolve));
-      const address = appServer.address();
-      if (!address || typeof address === "string") throw new Error("Could not bind E2E HTTP server");
-      appOrigin = `http://127.0.0.1:${address.port}`;
-    } catch (error) {
-      await closeDbForTests().catch(() => undefined);
-      await testServer?.end().catch(() => undefined);
-      await admin.query(`DROP DATABASE IF EXISTS \`${databaseName}\``).catch(() => undefined);
-      throw error;
-    }
+    for (const key of ["MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
+    process.env.MANUS_JWT_SECRET = TEST_SECRET;
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = "e2e-client";
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "e2e-secret";
+    process.env.GOOGLE_CALENDAR_REDIRECT_URI = "https://notable.test/api/calendar/google/callback";
+    db = await createPgliteTestDb();
+    const app = express();
+    registerGoogleCalendarOAuthRoutes(app);
+    appServer = createServer(app);
+    await new Promise<void>(resolve => appServer.listen(0, "127.0.0.1", resolve));
+    const address = appServer.address();
+    if (!address || typeof address === "string") throw new Error("Could not bind E2E HTTP server");
+    appOrigin = `http://127.0.0.1:${address.port}`;
   }, 60_000);
 
   beforeEach(async () => {
@@ -111,8 +76,8 @@ describeE2E("Google Calendar E2E (MariaDB efêmero; fetch Google mockado)", () =
     await db.delete(tasks);
     await db.delete(users);
     openIdA = `e2e-a-${process.pid}-${Date.now()}`; openIdB = `e2e-b-${process.pid}-${Date.now()}`;
-    const [a] = await db.insert(users).values({ openId: openIdA }).$returningId();
-    const [b] = await db.insert(users).values({ openId: openIdB }).$returningId();
+    const [a] = await db.insert(users).values({ openId: openIdA }).returning({ id: users.id });
+    const [b] = await db.insert(users).values({ openId: openIdB }).returning({ id: users.id });
     userA = a.id;
     userB = b.id;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("oauth2.googleapis.com/token")
@@ -124,13 +89,8 @@ describeE2E("Google Calendar E2E (MariaDB efêmero; fetch Google mockado)", () =
     vi.unstubAllGlobals();
     try {
       if (appServer?.listening) await new Promise<void>(resolve => appServer.close(() => resolve()));
-      await testServer?.end();
       await closeDbForTests().catch(() => undefined);
     } finally {
-      if (admin) {
-        try { await admin.query(`DROP DATABASE IF EXISTS \`${databaseName}\``); }
-        finally { await admin.end(); }
-      }
       for (const [key, value] of Object.entries(previousEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     }
   }, 30_000);
@@ -140,9 +100,9 @@ describeE2E("Google Calendar E2E (MariaDB efêmero; fetch Google mockado)", () =
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toContain("calendar=connected");
     expect(await countConnections(userA)).toBe(1);
-    const [rows] = await testServer.query("SELECT * FROM google_calendar_connections WHERE userId = ?", [userA]) as [Record<string, unknown>[], unknown];
-    expect(decryptGoogleToken(String(rows[0]?.accessTokenCiphertext), TEST_SECRET)).toBe("e2e-access-token");
-    expect(decryptGoogleToken(String(rows[0]?.refreshTokenCiphertext), TEST_SECRET)).toBe("e2e-refresh-token");
+    const [row] = await db.select().from(googleCalendarConnections).where(eq(googleCalendarConnections.userId, userA));
+    expect(decryptGoogleToken(String(row?.accessTokenCiphertext), TEST_SECRET)).toBe("e2e-access-token");
+    expect(decryptGoogleToken(String(row?.refreshTokenCiphertext), TEST_SECRET)).toBe("e2e-refresh-token");
     expect(await countConnections(userB)).toBe(0);
   });
 
@@ -163,35 +123,35 @@ describeE2E("Google Calendar E2E (MariaDB efêmero; fetch Google mockado)", () =
 
   it("desconexão revoga e remove tokens do usuário, preservando mapeamento/evento remoto existente", async () => {
     await createConnection(userA);
-    const [task] = await db.insert(tasks).values({ userId: userA, title: "mapped e2e", priority: "medium", status: "todo" }).$returningId();
+    const [task] = await db.insert(tasks).values({ userId: userA, title: "mapped e2e", priority: "medium", status: "todo" }).returning({ id: tasks.id });
     await createEventMapping(userA, task.id, "remote-event-a");
     const revokeFetch = vi.fn(async () => new Response(null, { status: 200 }));
     vi.stubGlobal("fetch", revokeFetch);
     await disconnectGoogleCalendar(userA);
     expect(revokeFetch).toHaveBeenCalledOnce();
     expect(await countConnections(userA)).toBe(0);
-    const [maps] = await testServer.query("SELECT eventId FROM task_calendar_events WHERE userId = ?", [userA]) as [{ eventId: string }[], unknown];
+    const maps = await db.select({ eventId: taskCalendarEvents.eventId }).from(taskCalendarEvents).where(eq(taskCalendarEvents.userId, userA));
     expect(maps.map(row => row.eventId)).toEqual(["remote-event-a"]);
   });
 
   it("resposta Google 204 remove evento e limpa mapeamento", async () => {
     await createConnection(userA);
-    const [task] = await db.insert(tasks).values({ userId: userA, title: "remove 204", priority: "medium", status: "todo" }).$returningId();
+    const [task] = await db.insert(tasks).values({ userId: userA, title: "remove 204", priority: "medium", status: "todo" }).returning({ id: tasks.id });
     await createEventMapping(userA, task.id, "event-204");
     const googleFetch = vi.fn(async () => new Response(null, { status: 204 }));
     await expect(removeTaskFromGoogleCalendar(userA, task.id, { fetchImpl: googleFetch as typeof fetch })).resolves.toMatchObject({ success: true, removed: true });
     expect(googleFetch).toHaveBeenCalledOnce();
-    const [rows] = await testServer.query("SELECT COUNT(*) AS count FROM task_calendar_events WHERE userId = ? AND taskId = ?", [userA, task.id]) as [{ count: number }[], unknown];
-    expect(Number(rows[0]?.count)).toBe(0);
+    const rows = await db.select({ value: count() }).from(taskCalendarEvents).where(and(eq(taskCalendarEvents.userId, userA), eq(taskCalendarEvents.taskId, task.id)));
+    expect(Number(rows[0]?.value)).toBe(0);
   });
 
   it("HTTP 410 retorna mensagem clara e preserva mapeamento para consistência", async () => {
     await createConnection(userA);
-    const [task] = await db.insert(tasks).values({ userId: userA, title: "remove 410", priority: "medium", status: "todo" }).$returningId();
+    const [task] = await db.insert(tasks).values({ userId: userA, title: "remove 410", priority: "medium", status: "todo" }).returning({ id: tasks.id });
     await createEventMapping(userA, task.id, "event-410");
     const googleFetch = vi.fn(async () => new Response(JSON.stringify({ error: { message: "Gone" } }), { status: 410 }));
     await expect(removeTaskFromGoogleCalendar(userA, task.id, { fetchImpl: googleFetch as typeof fetch })).rejects.toMatchObject({ message: expect.stringContaining("Tente novamente") });
-    const [rows] = await testServer.query("SELECT COUNT(*) AS count FROM task_calendar_events WHERE userId = ? AND taskId = ?", [userA, task.id]) as [{ count: number }[], unknown];
-    expect(Number(rows[0]?.count)).toBe(1);
+    const rows = await db.select({ value: count() }).from(taskCalendarEvents).where(and(eq(taskCalendarEvents.userId, userA), eq(taskCalendarEvents.taskId, task.id)));
+    expect(Number(rows[0]?.value)).toBe(1);
   });
 });
