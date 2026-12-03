@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, datetime, index } from "drizzle-orm/mysql-core";
+import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, datetime, index, boolean } from "drizzle-orm/mysql-core";
 import { relations } from "drizzle-orm";
 
 export const users = mysqlTable("users", {
@@ -34,11 +34,36 @@ export const tasks = mysqlTable("tasks", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => ({ ownerIdx: index("tasks_user_id_idx").on(table.userId), dueIdx: index("tasks_due_at_idx").on(table.dueAt) }));
 
-export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories) }));
-export const tasksRelations = relations(tasks, ({ one }) => ({ user: one(users, { fields: [tasks.userId], references: [users.id] }), category: one(categories, { fields: [tasks.categoryId], references: [categories.id] }) }));
-export const categoriesRelations = relations(categories, ({ one, many }) => ({ user: one(users, { fields: [categories.userId], references: [users.id] }), tasks: many(tasks) }));
+export const subtasks = mysqlTable("subtasks", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  taskId: int("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 240 }).notNull(),
+  done: boolean("done").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({ taskIdx: index("subtasks_task_id_idx").on(table.taskId), ownerIdx: index("subtasks_user_id_idx").on(table.userId) }));
+
+export const taskTemplates = mysqlTable("task_templates", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  categoryId: int("categoryId").references(() => categories.id, { onDelete: "set null" }),
+  name: varchar("name", { length: 120 }).notNull(),
+  title: varchar("title", { length: 240 }).notNull(),
+  description: text("description"),
+  priority: mysqlEnum("priority", ["low", "medium", "high", "urgent"]).default("medium").notNull(),
+  checklist: text("checklist"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({ ownerIdx: index("task_templates_user_id_idx").on(table.userId) }));
+
+export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates) }));
+export const tasksRelations = relations(tasks, ({ one, many }) => ({ user: one(users, { fields: [tasks.userId], references: [users.id] }), category: one(categories, { fields: [tasks.categoryId], references: [categories.id] }), subtasks: many(subtasks) }));
+export const categoriesRelations = relations(categories, ({ one, many }) => ({ user: one(users, { fields: [categories.userId], references: [users.id] }), tasks: many(tasks), taskTemplates: many(taskTemplates) }));
+export const subtasksRelations = relations(subtasks, ({ one }) => ({ user: one(users, { fields: [subtasks.userId], references: [users.id] }), task: one(tasks, { fields: [subtasks.taskId], references: [tasks.id] }) }));
+export const taskTemplatesRelations = relations(taskTemplates, ({ one }) => ({ user: one(users, { fields: [taskTemplates.userId], references: [users.id] }), category: one(categories, { fields: [taskTemplates.categoryId], references: [categories.id] }) }));
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 export type Task = typeof tasks.$inferSelect;
 export type Category = typeof categories.$inferSelect;
+export type Subtask = typeof subtasks.$inferSelect;
+export type TaskTemplate = typeof taskTemplates.$inferSelect;

@@ -6,11 +6,11 @@ Implementar como Web React + Express/tRPC + Drizzle/MySQL no template `web-db-us
 
 ## Estrutura
 
-- `drizzle/schema.ts` e `drizzle/0001_tasks.sql`: entidades persistentes de tarefa/categoria associadas ao usuário.
+- `drizzle/schema.ts` e migrações: entidades persistentes de usuário, tarefa, categoria, subtarefa e template associadas ao proprietário.
 - `server/db.ts`: acesso Drizzle e funções de leitura/escrita; manter o pool existente.
-- `server/routers.ts`: API tipada tRPC protegida por sessão, CRUD, categorias e resumo.
-- `client/src/pages/Home.tsx`: shell principal, dashboard e lista com filtros, pesquisa e agrupamentos temporais.
-- `client/src/components/TaskDialog.tsx`: criação/edição e visualização dos campos da tarefa.
+- `server/routers.ts`: API tipada tRPC protegida por sessão, CRUD de tarefas e categorias, subtarefas, templates e transições de status.
+- `client/src/pages/Home.tsx`: shell principal, dashboard, navegação de views, filtros, calendário, Kanban, lista e assistente.
+- `client/src/components/TaskDialog.tsx`: criação/edição, checklist de subtarefas e seleção, criação e gestão de modelos reutilizáveis.
 - `client/src/App.tsx`, `ThemeContext.tsx`, `index.css`: roteamento, preferências de tema e sistema visual responsivo.
 - `client/public/manifest.webmanifest`, ícones e `sw.js`: instalação PWA e cache do shell.
 - `public/manus-routes.json`: manifesto de rotas requerido pelo runtime.
@@ -36,7 +36,12 @@ Conceitos considerados: “Calma editorial” (0,07), “Painel neon técnico”
 
 Utilizar os pacotes já instalados no starter (React, tRPC, Drizzle, lucide-react, date-fns quando útil). Login/cadastro seguem o login Manus OAuth suportado pelo projeto, em vez de inventar credenciais locais. Lembretes do navegador dependem da permissão e do app aberto; não prometer push em segundo plano. A persistência exige conexão ao banco provisionado. Não adicionar APIs de IA ou chaves externas: o assistente será local, por regras transparentes e consultas do conjunto de tarefas do usuário.
 
-
 ## Refinamento solicitado — experiência nativa e insights
 
-Aprimorar a camada de interação sem alterar a arquitetura de autenticação ou o contrato do banco. O dashboard passa a produzir insights determinísticos a partir das tarefas persistidas (principal recomendação, próximas 24 horas, distribuição de concluídas/abertas), com ações que abrem ou reordenam a lista. O assistente amplia a compreensão local de intenções cotidianas e converte sugestões em filtros/ordenação utilizáveis, sem depender de chamadas externas. A camada visual recebe superfícies de maior contraste, hierarquia, ritmo de espaçamento, microanimações e tratamento explícito da safe area; navegação inferior e FAB permanecem disponíveis no mobile com posições independentes.
+Aprimorar a camada de interação sem alterar a arquitetura de autenticação ou o contrato do banco. O dashboard calcula insights determinísticos a partir das tarefas persistidas, com ações que abrem ou reordenam a lista. O assistente responde a intenções cotidianas com dados locais. A camada visual recebe hierarquia, ritmo de espaçamento, microanimações e tratamento explícito da safe area; navegação inferior e FAB permanecem disponíveis no mobile.
+
+## Expansão solicitada — visualizações e organização
+
+Preservar a arquitetura Web React/tRPC/MySQL e oferecer as views “Hoje”, “Atrasadas”, “Esta semana”, “Por Prioridade”, Kanban com colunas “A fazer | Em andamento | Concluída” e Calendário mensal navegável. Incluir filtros por status, prioridade e categoria, busca e ordenação por prazo, prioridade ou status. O Kanban permite transicionar o estado diretamente nos cards; o calendário agrupa tarefas por data local.
+
+Subtarefas são registros MySQL associados à tarefa e ao proprietário, com operações tRPC protegidas para criar, concluir/reabrir e remover itens de checklist nos detalhes da tarefa. Templates são persistidos por usuário, com título, descrição, prioridade, categoria e checklist, permitindo criar, listar, aplicar e excluir modelos a partir do formulário de nova tarefa. A migração deve ser aditiva e preservar registros existentes; não inserir dados fictícios na base compartilhada. Categorias existentes continuam personalizáveis por cor e reutilizáveis nas tarefas e modelos.

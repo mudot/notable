@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
-import { X, CalendarDays } from "lucide-react";
+import { CalendarDays, Check, Plus, Save, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
+import { trpc } from "@/lib/trpc";
 
 type Outputs = inferRouterOutputs<AppRouter>;
 type Task = Outputs["task"]["list"][number];
 type Category = Outputs["category"]["list"][number];
+type Template = Outputs["template"]["list"][number];
 
 export type TaskDraft = {
   title: string;
@@ -14,9 +17,10 @@ export type TaskDraft = {
   priority: "low" | "medium" | "high" | "urgent";
   status: "todo" | "in_progress" | "done";
   categoryId: number | null;
+  checklist: string[];
 };
 
-const emptyDraft = (): TaskDraft => ({ title: "", description: "", dueAt: null, priority: "medium", status: "todo", categoryId: null });
+const emptyDraft = (): TaskDraft => ({ title: "", description: "", dueAt: null, priority: "medium", status: "todo", categoryId: null, checklist: [] });
 const toLocalInput = (date: Date | null | undefined) => {
   if (!date) return "";
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
@@ -31,7 +35,19 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
   onDelete?: (id: number) => void;
   saving?: boolean;
 }) {
+  const utils = trpc.useUtils();
   const [draft, setDraft] = useState<TaskDraft>(emptyDraft);
+  const [subtaskInput, setSubtaskInput] = useState("");
+  const [templateName, setTemplateName] = useState("");
+  const [showTemplateName, setShowTemplateName] = useState(false);
+  const templatesQuery = trpc.template.list.useQuery();
+  const subtasksQuery = trpc.subtask.list.useQuery({ taskId: task?.id ?? 0 }, { enabled: Boolean(task) });
+  const createSubtask = trpc.subtask.createMany.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); setSubtaskInput(""); }, onError: error => toast.error(error.message) });
+  const updateSubtask = trpc.subtask.update.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); }, onError: error => toast.error(error.message) });
+  const deleteSubtask = trpc.subtask.delete.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); }, onError: error => toast.error(error.message) });
+  const saveTemplate = trpc.template.create.useMutation({ onSuccess: () => { void utils.template.list.invalidate(); setTemplateName(""); setShowTemplateName(false); toast.success("Modelo salvo para reutilizar."); }, onError: error => toast.error(error.message) });
+  const deleteTemplate = trpc.template.delete.useMutation({ onSuccess: () => { void utils.template.list.invalidate(); toast.success("Modelo removido."); }, onError: error => toast.error(error.message) });
+
   useEffect(() => {
     setDraft(task ? {
       title: task.title,
@@ -40,13 +56,31 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
       priority: task.priority,
       status: task.status,
       categoryId: task.categoryId ?? null,
+      checklist: [],
     } : { ...emptyDraft(), categoryId: categories[0]?.id ?? null });
+    setSubtaskInput(""); setTemplateName(""); setShowTemplateName(false);
   }, [task, categories]);
+
   const update = <K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => setDraft(current => ({ ...current, [key]: value }));
+  const addDraftSubtask = () => {
+    const title = subtaskInput.trim();
+    if (!title || task) return;
+    if (draft.checklist.length >= 40) { toast.error("O limite é de 40 subtarefas por modelo."); return; }
+    update("checklist", [...draft.checklist, title]); setSubtaskInput("");
+  };
+  const applyTemplate = (id: string) => {
+    const model = templatesQuery.data?.find(item => item.id === Number(id));
+    if (!model) return;
+    setDraft(current => ({ ...current, title: model.title, description: model.description ?? "", priority: model.priority, categoryId: model.categoryId ?? null, checklist: model.checklistItems }));
+    toast.success(`Modelo “${model.name}” aplicado.`);
+  };
+  const checklistData = subtasksQuery.data ?? [];
+  const completeCount = checklistData.filter(item => item.done).length;
 
   return <div className="dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="task-dialog" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
       <header className="dialog-header"><div><span className="eyebrow">{task ? "DETALHES DA TAREFA" : "UM NOVO PASSO"}</span><h2 id="task-dialog-title">{task ? "Editar tarefa" : "Nova tarefa"}</h2></div><button className="icon-button" aria-label="Fechar" onClick={onClose}><X size={19}/></button></header>
+      {!task && <div className="template-picker"><label className="field-label">Começar de um modelo<select value="" onChange={event => applyTemplate(event.target.value)}><option value="">Escolha um modelo salvo…</option>{templatesQuery.data?.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label><span>{templatesQuery.data?.length ?? 0} modelos</span></div>}
       <form onSubmit={event => { event.preventDefault(); if (draft.title.trim()) onSave(draft, task?.id); }}>
         <label className="field-label">Título<input autoFocus required maxLength={240} placeholder="O que precisa ser feito?" value={draft.title} onChange={event => update("title", event.target.value)} /></label>
         <label className="field-label">Descrição <span className="optional">opcional</span><textarea rows={3} placeholder="Adicione um pouco mais de contexto…" value={draft.description} onChange={event => update("description", event.target.value)} /></label>
@@ -54,6 +88,11 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
           <label className="field-label">Prioridade<select value={draft.priority} onChange={event => update("priority", event.target.value as TaskDraft["priority"])}><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label></div>
         <div className="form-row"><label className="field-label">Categoria<select value={draft.categoryId ?? ""} onChange={event => update("categoryId", event.target.value ? Number(event.target.value) : null)}><option value="">Sem categoria</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
           <label className="field-label">Status<select value={draft.status} onChange={event => update("status", event.target.value as TaskDraft["status"])}><option value="todo">A fazer</option><option value="in_progress">Em andamento</option><option value="done">Concluída</option></select></label></div>
+
+        <section className="checklist-editor"><div className="checklist-heading"><div><b>Checklist</b><small>{task ? `${completeCount}/${checklistData.length} concluídas` : `${draft.checklist.length} subtarefas`}</small></div>{task && checklistData.length > 0 && <div className="checklist-progress"><i style={{ width: `${Math.round(completeCount / checklistData.length * 100)}%` }}/></div>}</div>
+          {task ? <>{checklistData.map(item => <div className={`subtask-item ${item.done ? "subtask-done" : ""}`} key={item.id}><button type="button" className={`subtask-check ${item.done ? "checked" : ""}`} aria-label={item.done ? "Reabrir subtarefa" : "Concluir subtarefa"} onClick={() => updateSubtask.mutate({ id: item.id, done: !item.done })}>{item.done && <Check size={12}/>}</button><span>{item.title}</span><button type="button" className="subtask-delete" aria-label="Excluir subtarefa" onClick={() => deleteSubtask.mutate({ id: item.id })}><X size={14}/></button></div>)}<div className="subtask-add"><input placeholder="Adicionar uma subtarefa…" maxLength={240} value={subtaskInput} onChange={event => setSubtaskInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (subtaskInput.trim()) createSubtask.mutate({ taskId: task.id, titles: [subtaskInput.trim()] }); } }}/><button type="button" aria-label="Adicionar subtarefa" disabled={!subtaskInput.trim()} onClick={() => { if (subtaskInput.trim()) createSubtask.mutate({ taskId: task.id, titles: [subtaskInput.trim()] }); }}><Plus size={16}/></button></div></> : <>{draft.checklist.map((item, index) => <div className="subtask-item draft-subtask" key={`${item}-${index}`}><span className="subtask-check draft-check"/><span>{item}</span><button type="button" className="subtask-delete" aria-label={`Remover ${item}`} onClick={() => update("checklist", draft.checklist.filter((_, i) => i !== index))}><X size={14}/></button></div>)}<div className="subtask-add"><input placeholder="Adicionar subtarefa ao modelo…" maxLength={240} value={subtaskInput} onChange={event => setSubtaskInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addDraftSubtask(); } }}/><button type="button" aria-label="Adicionar subtarefa" disabled={!subtaskInput.trim()} onClick={addDraftSubtask}><Plus size={16}/></button></div></>}
+        </section>
+        {!task && <div className="template-save-area">{!showTemplateName ? <button type="button" className="template-save-trigger" onClick={() => setShowTemplateName(true)}><Save size={14}/> Salvar campos e checklist como modelo</button> : <div className="template-save-form"><input autoFocus maxLength={120} placeholder="Nome do modelo" value={templateName} onChange={event => setTemplateName(event.target.value)}/><button type="button" className="button-secondary" disabled={!templateName.trim() || !draft.title.trim() || saveTemplate.isPending} onClick={() => saveTemplate.mutate({ name: templateName.trim(), title: draft.title.trim(), description: draft.description || null, priority: draft.priority, categoryId: draft.categoryId, checklist: draft.checklist })}>{saveTemplate.isPending ? "Salvando…" : "Salvar modelo"}</button><button type="button" className="icon-button" aria-label="Cancelar" onClick={() => setShowTemplateName(false)}><X size={15}/></button></div>}{templatesQuery.data?.length ? <div className="saved-template-pills">{templatesQuery.data.map(model => <span key={model.id} title={`${model.checklistItems.length} subtarefas`}>{model.name}<button type="button" aria-label={`Excluir o modelo ${model.name}`} onClick={() => { if (window.confirm(`Excluir o modelo “${model.name}”?`)) deleteTemplate.mutate({ id: model.id }); }}><X size={12}/></button></span>)}</div> : null}</div>}
         <footer className="dialog-footer">{task && onDelete ? <button type="button" className="text-danger" onClick={() => { if (window.confirm(`Excluir a tarefa “${task.title}”?`)) onDelete(task.id); }}>Excluir tarefa</button> : <span/>}<div className="dialog-actions"><button type="button" className="button-quiet" onClick={onClose}>Cancelar</button><button className="button-primary" disabled={saving || !draft.title.trim()}>{saving ? "Salvando…" : task ? "Salvar alterações" : "Criar tarefa"}</button></div></footer>
       </form>
     </section>

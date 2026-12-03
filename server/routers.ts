@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { COOKIE_NAME } from "@shared/const";
@@ -6,7 +6,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
-import { categories, tasks } from "../drizzle/schema";
+import { categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -19,6 +19,14 @@ const taskFields = z.object({
   categoryId: z.number().int().positive().nullable().optional(),
 });
 const categoryFields = z.object({ name: z.string().trim().min(1).max(80), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/) });
+const templateFields = z.object({
+  name: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(240),
+  description: z.string().max(10000).nullable().optional(),
+  priority: prioritySchema.default("medium"),
+  categoryId: z.number().int().positive().nullable().optional(),
+  checklist: z.array(z.string().trim().min(1).max(240)).max(40).default([]),
+});
 
 async function database() {
   const db = await getDb();
@@ -30,6 +38,11 @@ async function assertOwnedCategory(db: NonNullable<Awaited<ReturnType<typeof get
   if (!categoryId) return;
   const [category] = await db.select({ id: categories.id }).from(categories).where(and(eq(categories.id, categoryId), eq(categories.userId, userId))).limit(1);
   if (!category) throw new TRPCError({ code: "BAD_REQUEST", message: "Categoria inválida." });
+}
+
+async function assertOwnedTask(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, userId: number, taskId: number) {
+  const [task] = await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId))).limit(1);
+  if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
 }
 
 export const appRouter = router({
@@ -62,8 +75,7 @@ export const appRouter = router({
     update: protectedProcedure.input(taskFields.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
-      const [existing] = await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id))).limit(1);
-      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+      await assertOwnedTask(db, ctx.user.id, input.id);
       await db.update(tasks).set({ title: input.title, description: input.description ?? null, dueAt: input.dueAt ?? null, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
       return { success: true };
     }),
@@ -75,6 +87,51 @@ export const appRouter = router({
     delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();
       await db.delete(tasks).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+  subtask: router({
+    list: protectedProcedure.input(z.object({ taskId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      const db = await database();
+      await assertOwnedTask(db, ctx.user.id, input.taskId);
+      return db.select().from(subtasks).where(and(eq(subtasks.taskId, input.taskId), eq(subtasks.userId, ctx.user.id))).orderBy(asc(subtasks.createdAt));
+    }),
+    createMany: protectedProcedure.input(z.object({ taskId: z.number().int().positive(), titles: z.array(z.string().trim().min(1).max(240)).min(1).max(40) })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      await assertOwnedTask(db, ctx.user.id, input.taskId);
+      await db.insert(subtasks).values(input.titles.map(title => ({ taskId: input.taskId, userId: ctx.user.id, title, done: false })));
+      return { count: input.titles.length };
+    }),
+    update: protectedProcedure.input(z.object({ id: z.number().int().positive(), done: z.boolean() })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      await db.update(subtasks).set({ done: input.done }).where(and(eq(subtasks.id, input.id), eq(subtasks.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      await db.delete(subtasks).where(and(eq(subtasks.id, input.id), eq(subtasks.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+  template: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await database();
+      const rows = await db.select().from(taskTemplates).where(eq(taskTemplates.userId, ctx.user.id)).orderBy(asc(taskTemplates.name));
+      return rows.map(({ checklist, ...row }) => {
+        let checklistItems: string[] = [];
+        try { checklistItems = checklist ? JSON.parse(checklist) as string[] : []; } catch { checklistItems = []; }
+        return { ...row, checklistItems };
+      });
+    }),
+    create: protectedProcedure.input(templateFields).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      await assertOwnedCategory(db, ctx.user.id, input.categoryId);
+      const [result] = await db.insert(taskTemplates).values({ ...input, userId: ctx.user.id, description: input.description ?? null, categoryId: input.categoryId ?? null, checklist: JSON.stringify(input.checklist) });
+      return { id: Number(result.insertId) };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      await db.delete(taskTemplates).where(and(eq(taskTemplates.id, input.id), eq(taskTemplates.userId, ctx.user.id)));
       return { success: true };
     }),
   }),
