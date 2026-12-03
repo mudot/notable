@@ -153,3 +153,16 @@
 @keyframes checkPop{0%{transform:scale(.82)}65%{transform:scale(1.14)}100%{transform:scale(1)}}
 @media(max-width:680px){.fab{box-shadow:0 8px 22px #5145b640,0 3px 8px #201a3020}.fab:focus-visible{outline-offset:4px}.mobile-tab.active{transform:translateY(-1px)}.empty-state{min-height:240px;padding:19px 12px 24px}.task-row:active{background:#f4f2fb}.dark .task-row:active{background:#2a303d}}
 @media(prefers-reduced-motion:reduce){.task-row,.task-check,.insight-card,.kanban-card,.settings-card,.category-manage-row,.button-primary,.button-secondary,.button-quiet,.icon-button,.task-check,.suggestion-action,.calendar-task,.mobile-tab{animation:none!important;transition:none!important}.task-row.task-complete .task-check{animation:none}}
+
+.assistant-chat-message{display:flex;align-items:flex-start;gap:7px;margin:10px 0;animation:fadeUp .22s ease both}
+.assistant-chat-message>span{width:23px;height:23px;flex:none;display:grid;place-items:center;border-radius:8px;background:var(--purple-pale);color:var(--purple);margin-top:2px}
+.assistant-chat-message p{max-width:88%;margin:0;padding:9px 11px;border:1px solid var(--line);border-radius:4px 12px 12px 12px;background:var(--surface-2);color:var(--ink);font-size:11px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.assistant-chat-message.user{justify-content:flex-end}
+.assistant-chat-message.user>span{display:none}
+.assistant-chat-message.user p{background:var(--purple-pale);border-color:color-mix(in srgb,var(--purple) 20%,var(--line));border-radius:12px 4px 12px 12px}
+.assistant-thinking{color:var(--muted)!important;font-style:italic}
+.dark .assistant-chat-message.user p{background:#343149;color:#e7e3ff}
+.assistant-input button:disabled{opacity:.45;cursor:not-allowed}
+
+@media(max-width:680px){.assistant-top{width:28px;height:30px;flex:none}.theme-switch{width:28px}.notification-top{width:26px}.topbar-actions{gap:3px}.search-box{width:min(30vw,140px)}}
+@media(max-width:380px){.search-box{width:min(25vw,110px)}.breadcrumbs b{max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}

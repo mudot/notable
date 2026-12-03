@@ -7,6 +7,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
+import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -48,6 +49,9 @@ async function assertOwnedTask(db: NonNullable<Awaited<ReturnType<typeof getDb>>
 
 export const appRouter = router({
   system: systemRouter,
+  assistant: router({
+    chat: protectedProcedure.input(taskAssistantInput).mutation(({ ctx, input }) => chatWithTaskAssistant(ctx.user.id, input)),
+  }),
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
