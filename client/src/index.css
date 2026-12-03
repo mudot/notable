@@ -129,3 +129,7 @@
 
 .theme-switch{flex:none}
 @media(max-width:680px){.topbar-actions{gap:5px}.search-box{width:min(34vw,155px);flex:none}.theme-switch{width:30px;height:30px}.notification-top{width:28px;flex:none}}
+
+.dark .button-primary{background:#6558cb;border-color:#6558cb;color:#fff}
+.dark .button-primary:hover{background:#5749b9;border-color:#5749b9}
+.dark .fab{background:#6558cb;color:#fff}
