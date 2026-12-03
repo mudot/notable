@@ -1,5 +1,6 @@
-import { bigint, int, mysqlEnum, mysqlTable, text, timestamp, varchar, datetime, index, boolean, uniqueIndex } from "drizzle-orm/mysql-core";
+import { bigint, int, mysqlEnum, mysqlTable, text, timestamp, varchar, datetime, index, boolean, uniqueIndex, json, type AnyMySqlColumn } from "drizzle-orm/mysql-core";
 import { relations } from "drizzle-orm";
+import type { TaskRecurrenceRule } from "../shared/taskRecurrence";
 
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
@@ -31,9 +32,11 @@ export const tasks = mysqlTable("tasks", {
   reminderMinutes: int("reminderMinutes").default(15),
   priority: mysqlEnum("priority", ["low", "medium", "high", "urgent"]).default("medium").notNull(),
   status: mysqlEnum("status", ["todo", "in_progress", "done"]).default("todo").notNull(),
+  recurrenceRule: json("recurrenceRule").$type<TaskRecurrenceRule | null>(),
+  parentTaskId: int("parentTaskId").references((): AnyMySqlColumn => tasks.id, { onDelete: "set null" }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-}, table => ({ ownerIdx: index("tasks_user_id_idx").on(table.userId), dueIdx: index("tasks_due_at_idx").on(table.dueAt) }));
+}, table => ({ ownerIdx: index("tasks_user_id_idx").on(table.userId), dueIdx: index("tasks_due_at_idx").on(table.dueAt), parentIdx: index("tasks_parent_task_id_idx").on(table.parentTaskId) }));
 
 export const subtasks = mysqlTable("subtasks", {
   id: int("id").autoincrement().primaryKey(),

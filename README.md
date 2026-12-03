@@ -53,3 +53,16 @@ Start with the Webdev skill's default-template guide. Platform login, storage, p
 `server/_core/publicConfig.ts` exposes only named public runtime values. Private keys stay server-side. The platform serves managed `/manus-storage/` assets; the application does not register a second proxy.
 
 Platform configuration is readable and editable through `webdev.config`. Default settings are initial values, not enforced constraints. The agent may modify the files, commands and configuration or follow the flexible guide for another stack.
+
+
+## Tarefas Recorrentes
+
+As tarefas podem repetir diariamente, semanalmente, mensalmente ou anualmente, com intervalo configurável, dias da semana para séries semanais e encerramento por data ou quantidade de ocorrências. Ao concluir uma ocorrência, a próxima é criada em aberto e vinculada à anterior; subtarefas abertas são copiadas e anexos permanecem somente na ocorrência original. A série usa a data base original para manter o alinhamento mesmo se uma tarefa for concluída com atraso. Em frequências mensais, o dia pretendido é preservado: uma série iniciada no dia 31 limita fevereiro ao último dia do mês e retorna ao dia 31 em março, evitando deriva permanente para o dia 28.
+
+### Atalhos de Teclado
+
+- `N`: criar uma nova tarefa.
+- `Esc`: fechar modal, painel ou navegação móvel.
+- `/`: focar a busca.
+
+O build atualmente pode emitir aviso de chunk JavaScript acima de 500 kB; dividir o bundle é uma oportunidade futura de otimização de performance.

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { CalendarDays, Check, Plus, Save, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, Plus, Repeat2, Save, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import TaskAttachmentPanel from "@/components/TaskAttachmentPanel";
+import type { TaskRecurrenceRule } from "../../../shared/taskRecurrence";
 
 type Outputs = inferRouterOutputs<AppRouter>;
 type Task = Outputs["task"]["list"][number];
@@ -20,9 +21,11 @@ export type TaskDraft = {
   status: "todo" | "in_progress" | "done";
   categoryId: number | null;
   checklist: string[];
+  recurrenceRule: TaskRecurrenceRule | null;
 };
 
-const emptyDraft = (): TaskDraft => ({ title: "", description: "", dueAt: null, reminderMinutes: 15, priority: "medium", status: "todo", categoryId: null, checklist: [] });
+const emptyDraft = (): TaskDraft => ({ title: "", description: "", dueAt: null, reminderMinutes: 15, priority: "medium", status: "todo", categoryId: null, checklist: [], recurrenceRule: null });
+const weekDays = [{ value: 1, label: "Seg" }, { value: 2, label: "Ter" }, { value: 3, label: "Qua" }, { value: 4, label: "Qui" }, { value: 5, label: "Sex" }, { value: 6, label: "Sáb" }, { value: 0, label: "Dom" }];
 const starterTemplates = [
   { key: "builtin:weekly", name: "Planejamento semanal", title: "Planejar a semana", description: "Organize os compromissos e escolha o que merece foco nesta semana.", priority: "medium" as const, categoryId: null, checklistItems: ["Revisar compromissos", "Definir três prioridades", "Reservar blocos de foco"] },
   { key: "builtin:study", name: "Sessão de estudos", title: "Sessão de estudos", description: "Avance em um tema por vez, com uma pausa no meio.", priority: "medium" as const, categoryId: null, checklistItems: ["Separar os materiais", "Estudar o conteúdo", "Revisar e anotar dúvidas"] },
@@ -73,6 +76,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
       status: task.status,
       categoryId: task.categoryId ?? null,
       checklist: [],
+      recurrenceRule: task.recurrenceRule ?? null,
     } : { ...emptyDraft(), categoryId: categories[0]?.id ?? null });
     setSubtaskInput(""); setTemplateName(""); setShowTemplateName(false);
   }, [task, categories]);
@@ -105,6 +109,15 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
         <div className="form-row"><label className="field-label">Categoria<select value={draft.categoryId ?? ""} onChange={event => update("categoryId", event.target.value ? Number(event.target.value) : null)}><option value="">Sem categoria</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
           <label className="field-label">Status<select value={draft.status} onChange={event => update("status", event.target.value as TaskDraft["status"])}><option value="todo">A fazer</option><option value="in_progress">Em andamento</option><option value="done">Concluída</option></select></label></div>
         <label className="field-label">Lembrete<select value={draft.reminderMinutes ?? "none"} onChange={event => update("reminderMinutes", event.target.value === "none" ? null : Number(event.target.value))}><option value="none">Sem lembrete</option><option value={15}>15 minutos antes</option><option value={60}>1 hora antes</option><option value={1440}>1 dia antes</option><option value={10080}>1 semana antes</option></select></label>
+
+        <section className="recurrence-editor">
+          <label className="field-label"><span className="label-with-icon"><Repeat2 size={14}/> Repetir</span><select value={draft.recurrenceRule?.frequency ?? "none"} onChange={event => update("recurrenceRule", event.target.value === "none" ? null : { frequency: event.target.value as NonNullable<TaskDraft["recurrenceRule"]>["frequency"], interval: draft.recurrenceRule?.interval ?? 1, daysOfWeek: draft.recurrenceRule?.daysOfWeek ?? (draft.dueAt ? [draft.dueAt.getDay()] : [new Date().getDay()]), ...(draft.recurrenceRule ?? {}) })}><option value="none">Não repetir</option><option value="daily">Diariamente</option><option value="weekly">Semanalmente</option><option value="monthly">Mensalmente</option><option value="yearly">Anualmente</option></select></label>
+          {draft.recurrenceRule && <><div className="recurrence-options"><label className="field-label">A cada<input type="number" min={1} max={366} value={draft.recurrenceRule.interval} onChange={event => update("recurrenceRule", { ...draft.recurrenceRule!, interval: Math.min(366, Math.max(1, Number(event.target.value) || 1)) })}/></label><span>{draft.recurrenceRule.frequency === "daily" ? "dia(s)" : draft.recurrenceRule.frequency === "weekly" ? "semana(s)" : draft.recurrenceRule.frequency === "monthly" ? "mês(es)" : "ano(s)"}</span></div>
+            {draft.recurrenceRule.frequency === "weekly" && <div className="recurrence-weekdays" aria-label="Dias da semana">{weekDays.map(day => <button type="button" key={day.value} aria-pressed={draft.recurrenceRule?.daysOfWeek?.includes(day.value) ?? false} className={draft.recurrenceRule?.daysOfWeek?.includes(day.value) ? "selected" : ""} onClick={() => { const current = draft.recurrenceRule?.daysOfWeek ?? []; const daysOfWeek = current.includes(day.value) ? current.filter(value => value !== day.value) : [...current, day.value]; update("recurrenceRule", { ...draft.recurrenceRule!, daysOfWeek }); }}>{day.label}</button>)}</div>}
+            <div className="recurrence-options"><label className="field-label">Até (opcional)<input type="date" value={draft.recurrenceRule.endDate ?? ""} onChange={event => update("recurrenceRule", { ...draft.recurrenceRule!, endDate: event.target.value || undefined })}/></label><label className="field-label">Máximo de ocorrências<input type="number" min={2} max={10000} placeholder="Sem limite" value={draft.recurrenceRule.maxOccurrences ?? ""} onChange={event => update("recurrenceRule", { ...draft.recurrenceRule!, maxOccurrences: event.target.value ? Math.max(2, Math.min(10000, Number(event.target.value))) : undefined })}/></label></div>
+            {!draft.dueAt && <small className="recurrence-warning">Defina data e hora para ativar a recorrência.</small>}
+          </>}
+        </section>
 
         {task?.dueAt && <section className="calendar-task-actions" aria-label="Ações do calendário"><div><b>{calendarSynced ? "Sincronizada com o calendário" : "Adicionar ao calendário"}</b><small>{calendarSynced ? "O evento existente será atualizado quando solicitado." : calendarConnected ? "Envie esta tarefa ao Google Calendar quando quiser." : "Conecte sua conta ou exporte um arquivo .ics."}</small></div><div className="calendar-task-buttons">{calendarConnected ? <button type="button" className="button-secondary" disabled={calendarBusy} onClick={onSyncCalendar}><CalendarDays size={15}/>{calendarSynced ? "Atualizar evento" : "Enviar para o calendário"}</button> : <button type="button" className="button-secondary" disabled={calendarBusy} onClick={onConnectCalendar}><CalendarDays size={15}/>Conectar Google Calendar</button>}<button type="button" className="button-quiet" onClick={onExportCalendar}><CalendarDays size={15}/>Exportar .ics</button>{calendarSynced && calendarConnected && <button type="button" className="button-quiet calendar-remove-action" disabled={calendarBusy} onClick={onRemoveCalendar}><Trash2 size={14}/>Remover evento</button>}</div></section>}
 

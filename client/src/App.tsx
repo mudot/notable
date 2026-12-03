@@ -6,12 +6,14 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import CalendarVisualFixture from "./pages/CalendarVisualFixture";
-import AttachmentsVisualFixture from "./pages/AttachmentsVisualFixture";
+import AttachmentsVisualFixture from "@/pages/AttachmentsVisualFixture";
+import RecurrenceVisualFixture from "@/pages/RecurrenceVisualFixture";
 
 function Router() {
   return <Switch>
     {import.meta.env.DEV && <Route path="/__dev/calendar-visual" component={CalendarVisualFixture} />}
     {import.meta.env.DEV && <Route path="/__dev/attachments-visual" component={AttachmentsVisualFixture} />}
+    {import.meta.env.DEV && <Route path="/__dev/recurrence-visual" component={RecurrenceVisualFixture} />}
     <Route path="/" component={Home} />
     <Route path="/404" component={NotFound} />
     <Route component={NotFound} />

@@ -13,9 +13,23 @@ import { disconnectGoogleCalendar, getCalendarConnectionStatus, listCalendarMapp
 import { GOOGLE_OAUTH_STATE_COOKIE, getGoogleCalendarRedirectUri } from "./googleCalendarOAuth";
 import { ENV } from "./_core/env";
 import { attachmentService, attachmentsConfigured } from "./taskAttachments";
+import { normalizeRecurrenceRule, nextInstanceRule, nextRecurrenceDate, type TaskRecurrenceRule } from "../shared/taskRecurrence";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
+const recurrenceRuleSchema = z.object({
+  frequency: z.enum(["daily", "weekly", "monthly", "yearly"]),
+  interval: z.number().int().min(1).max(366),
+  daysOfWeek: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  maxOccurrences: z.number().int().min(2).max(10000).optional(),
+  occurrence: z.number().int().positive().optional(),
+  anchorDay: z.number().int().min(1).max(31).optional(),
+  anchorMonth: z.number().int().min(0).max(11).optional(),
+  anchorDueAt: z.string().datetime().optional(),
+}).superRefine((rule, ctx) => {
+  if (rule.frequency === "weekly" && !rule.daysOfWeek?.length) ctx.addIssue({ code: "custom", message: "Selecione ao menos um dia da semana para a recorrência semanal.", path: ["daysOfWeek"] });
+});
 const taskFields = z.object({
   title: z.string().trim().min(1, "Informe um título").max(240),
   description: z.string().max(10000).nullable().optional(),
@@ -24,7 +38,14 @@ const taskFields = z.object({
   priority: prioritySchema.default("medium"),
   status: statusSchema.default("todo"),
   categoryId: z.number().int().positive().nullable().optional(),
+  recurrenceRule: recurrenceRuleSchema.nullable().optional(),
 });
+
+function withInitialRecurrence<T extends { dueAt?: Date | null; recurrenceRule?: TaskRecurrenceRule | null }>(task: T) {
+  if (!task.recurrenceRule) return { ...task, recurrenceRule: null };
+  if (!task.dueAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Defina data e hora para configurar a recorrência." });
+  return { ...task, recurrenceRule: normalizeRecurrenceRule(task.recurrenceRule, task.dueAt) };
+}
 const categoryFields = z.object({ name: z.string().trim().min(1).max(80), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/) });
 const templateFields = z.object({
   name: z.string().trim().min(1).max(120),
@@ -115,26 +136,61 @@ export const appRouter = router({
     create: protectedProcedure.input(taskFields).mutation(async ({ ctx, input }) => {
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
-      const [result] = await db.insert(tasks).values({ ...input, userId: ctx.user.id, description: input.description ?? null, dueAt: input.dueAt ?? null, categoryId: input.categoryId ?? null });
+      const prepared = withInitialRecurrence(input);
+      const [result] = await db.insert(tasks).values({ ...prepared, userId: ctx.user.id, description: prepared.description ?? null, dueAt: prepared.dueAt ?? null, categoryId: prepared.categoryId ?? null });
       return { id: Number(result.insertId) };
     }),
     createMany: protectedProcedure.input(z.array(taskFields).min(2).max(30)).mutation(async ({ ctx, input }) => {
       const db = await database();
       for (const task of input) await assertOwnedCategory(db, ctx.user.id, task.categoryId);
-      await db.insert(tasks).values(input.map(task => ({ ...task, userId: ctx.user.id, description: task.description ?? null, dueAt: task.dueAt ?? null, categoryId: task.categoryId ?? null })));
+      const prepared = input.map(task => withInitialRecurrence(task));
+      await db.insert(tasks).values(prepared.map(task => ({ ...task, userId: ctx.user.id, description: task.description ?? null, dueAt: task.dueAt ?? null, categoryId: task.categoryId ?? null })));
       return { count: input.length };
     }),
     update: protectedProcedure.input(taskFields.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
-      await assertOwnedTask(db, ctx.user.id, input.id);
-      await db.update(tasks).set({ title: input.title, description: input.description ?? null, dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
-      return { success: true };
+      return db.transaction(async tx => {
+        const [existing] = await tx.select().from(tasks).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id))).for("update").limit(1);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+        const recurrenceRule = input.recurrenceRule
+          ? existing.recurrenceRule
+            ? { ...existing.recurrenceRule, ...input.recurrenceRule, occurrence: existing.recurrenceRule.occurrence ?? 1, anchorDay: existing.recurrenceRule.anchorDay ?? input.dueAt?.getUTCDate(), anchorMonth: existing.recurrenceRule.anchorMonth ?? input.dueAt?.getUTCMonth(), anchorDueAt: existing.recurrenceRule.anchorDueAt ?? input.dueAt?.toISOString() }
+            : withInitialRecurrence(input).recurrenceRule
+          : null;
+        if (recurrenceRule && !input.dueAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Defina data e hora para configurar a recorrência." });
+        await tx.update(tasks).set({ title: input.title, description: input.description ?? null, dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null, recurrenceRule }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+        if (existing.status !== "done" && input.status === "done" && recurrenceRule && input.dueAt) {
+          const nextDueAt = nextRecurrenceDate(recurrenceRule, input.dueAt);
+          if (nextDueAt) {
+            const [created] = await tx.insert(tasks).values({ userId: existing.userId, categoryId: input.categoryId ?? null, title: input.title, description: input.description ?? null, dueAt: nextDueAt, reminderMinutes: input.reminderMinutes, priority: input.priority, status: "todo", recurrenceRule: nextInstanceRule(recurrenceRule), parentTaskId: existing.id });
+            const priorSubtasks = await tx.select({ title: subtasks.title }).from(subtasks).where(and(eq(subtasks.taskId, existing.id), eq(subtasks.userId, ctx.user.id)));
+            if (priorSubtasks.length) await tx.insert(subtasks).values(priorSubtasks.map(item => ({ taskId: Number(created.insertId), userId: ctx.user.id, title: item.title, done: false })));
+          }
+        }
+        return { success: true };
+      });
     }),
     setStatus: protectedProcedure.input(z.object({ id: z.number().int().positive(), status: statusSchema })).mutation(async ({ ctx, input }) => {
       const db = await database();
-      await db.update(tasks).set({ status: input.status }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
-      return { success: true };
+      return db.transaction(async tx => {
+        const [task] = await tx.select().from(tasks).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id))).for("update").limit(1);
+        if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+        if (task.status === input.status) return { success: true, nextCreated: false };
+        await tx.update(tasks).set({ status: input.status }).where(and(eq(tasks.id, task.id), eq(tasks.userId, ctx.user.id)));
+        if (input.status !== "done" || !task.recurrenceRule || !task.dueAt) return { success: true, nextCreated: false };
+        const nextDueAt = nextRecurrenceDate(task.recurrenceRule, task.dueAt);
+        if (!nextDueAt) return { success: true, nextCreated: false };
+        const [created] = await tx.insert(tasks).values({
+          userId: task.userId, categoryId: task.categoryId, title: task.title, description: task.description,
+          dueAt: nextDueAt, reminderMinutes: task.reminderMinutes, priority: task.priority, status: "todo",
+          recurrenceRule: nextInstanceRule(task.recurrenceRule), parentTaskId: task.id,
+        });
+        const priorSubtasks = await tx.select({ title: subtasks.title }).from(subtasks)
+          .where(and(eq(subtasks.taskId, task.id), eq(subtasks.userId, ctx.user.id)));
+        if (priorSubtasks.length) await tx.insert(subtasks).values(priorSubtasks.map(item => ({ taskId: Number(created.insertId), userId: ctx.user.id, title: item.title, done: false })));
+        return { success: true, nextCreated: true };
+      });
     }),
     delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();
