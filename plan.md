@@ -35,3 +35,8 @@ Conceitos considerados: “Calma editorial” (0,07), “Painel neon técnico”
 ## Dependências e limites
 
 Utilizar os pacotes já instalados no starter (React, tRPC, Drizzle, lucide-react, date-fns quando útil). Login/cadastro seguem o login Manus OAuth suportado pelo projeto, em vez de inventar credenciais locais. Lembretes do navegador dependem da permissão e do app aberto; não prometer push em segundo plano. A persistência exige conexão ao banco provisionado. Não adicionar APIs de IA ou chaves externas: o assistente será local, por regras transparentes e consultas do conjunto de tarefas do usuário.
+
+
+## Refinamento solicitado — experiência nativa e insights
+
+Aprimorar a camada de interação sem alterar a arquitetura de autenticação ou o contrato do banco. O dashboard passa a produzir insights determinísticos a partir das tarefas persistidas (principal recomendação, próximas 24 horas, distribuição de concluídas/abertas), com ações que abrem ou reordenam a lista. O assistente amplia a compreensão local de intenções cotidianas e converte sugestões em filtros/ordenação utilizáveis, sem depender de chamadas externas. A camada visual recebe superfícies de maior contraste, hierarquia, ritmo de espaçamento, microanimações e tratamento explícito da safe area; navegação inferior e FAB permanecem disponíveis no mobile com posições independentes.

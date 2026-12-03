@@ -12,3 +12,8 @@
 - [x] **PWA e responsividade:** manifesto próprio, ícones, service worker e suporte à instalação; layout mobile-first responsivo com navegação inferior no celular.
 - [x] **Interface e idioma:** textos em português do Brasil, design minimalista, paleta suave violeta, tipografia DM Sans/Manrope, cartões arredondados e animações leves com respeito a movimento reduzido.
 - [x] **Acesso rápido:** botão flutuante e fluxo rápido para nova tarefa.
+
+- [x] **Refinamento visual premium:** melhorar hierarquia visual, ritmo de espaçamento, superfícies, estados e animações suaves sem prejudicar leitura ou acessibilidade.
+- [x] **Insights no dashboard:** calcular foco recomendado, carga próxima e progresso a partir das tarefas reais; tornar os insights acionáveis.
+- [x] **Assistente aprimorado:** sugerir a próxima melhor tarefa com base em atraso, prazo e prioridade e responder perguntas comuns com resumos úteis.
+- [x] **Experiência mobile nativa:** ajustar bottom navigation e botão flutuante às áreas seguras do aparelho, reforçar feedback visual e garantir navegação confortável com uma mão.
