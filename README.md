@@ -9,7 +9,14 @@ Organizador pessoal de tarefas com assistente inteligente, persistência por con
 
 ## Google Calendar
 
-Para habilitar a conexão OAuth, crie credenciais OAuth 2.0 do tipo aplicativo Web no Google Cloud Console e configure `GOOGLE_CALENDAR_CLIENT_ID` e `GOOGLE_CALENDAR_CLIENT_SECRET` no `.env` local. Cadastre a URL de callback indicada pela aplicação nas credenciais OAuth do Google. O segredo é usado somente no servidor e não deve ser commitado; o `.env` está excluído do Git. O aplicativo solicita apenas o escopo de eventos do calendário.
+Para habilitar a conexão OAuth:
+
+1. No Google Cloud Console, habilite Google Calendar API e crie credenciais OAuth 2.0 do tipo **Aplicativo da Web**.
+2. Configure no `.env` do servidor `GOOGLE_CALENDAR_CLIENT_ID` e `GOOGLE_CALENDAR_CLIENT_SECRET`. Opcionalmente, defina `GOOGLE_CALENDAR_REDIRECT_URI`; caso contrário, a aplicação calcula `/api/calendar/google/callback` a partir do host. Cadastre essa URI exata como URI de redirecionamento autorizada.
+3. Antes de usar a integração em qualquer ambiente, aplique as migrações pendentes do projeto: `pnpm db:migrate`. O comando conecta ao banco definido por `DATABASE_URL`. Esta migração cria as tabelas de conexão e mapeamento; não execute contra produção sem o processo operacional de aprovação aplicável.
+4. Reinicie o servidor. O OAuth solicita somente `https://www.googleapis.com/auth/calendar.events`; access/refresh tokens são cifrados e mantidos no servidor. Nunca versione `.env` nem exponha o client secret no navegador.
+
+A exportação `.ics` das tarefas com data e hora é um fallback local e **não exige OAuth**. A duração padrão exportada é de 30 minutos.
 
 ## Renomeação do projeto
 
