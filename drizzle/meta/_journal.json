@@ -36,6 +36,13 @@
       "when": 1796311479539,
       "tag": "0004_google_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1796315213736,
+      "tag": "0005_task_attachments",
+      "breakpoints": true
     }
   ]
 }

@@ -1,1 +1,1 @@
-{"routes":[{"path":"/","title":"Notable Tasks"}]}
+{"routes":[{"path":"/","title":"Notable Tasks"},{"path":"/404","title":"Página não encontrada"},{"path":"/__dev/calendar-visual","title":"Fixture visual de calendário (DEV)"},{"path":"/__dev/attachments-visual","title":"Fixture visual de anexos (DEV)"}]}

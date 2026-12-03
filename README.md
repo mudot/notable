@@ -11,6 +11,23 @@ Organizador pessoal de tarefas com assistente inteligente, persistência por con
 
 O ambiente gerenciado do projeto utiliza **TiDB Cloud Serverless**, compatível com o protocolo MySQL (versão reportada: `8.0.11-TiDB-v8.5.3-serverless`). O schema e as migrações Drizzle usam o dialeto MySQL; a paridade com MySQL padrão é aproximada e recursos específicos do servidor devem ser validados. MariaDB local é usado somente em testes isolados de integração, não como substituto da validação de comportamentos exclusivos do TiDB.
 
+**Fase 4.3:** a migração `0005_task_attachments.sql` pode ser aplicada somente em MariaDB efêmero de teste. A migração no TiDB está **pendente** até existir um banco de desenvolvimento separado: o TiDB gerenciado disponível é compartilhado pelo Preview e pela aplicação publicada, portanto executar DDL nele afeta o schema publicado. Não rode `pnpm db:migrate` com `DATABASE_URL` apontando para esse TiDB compartilhado.
+
+Para habilitar os testes E2E isolados, defina `ATTACHMENT_E2E_ADMIN_URL` (e `GCAL_E2E_ADMIN_URL`, para os E2E existentes) para um servidor MariaDB exclusivamente local (`localhost`, `127.0.0.1` ou `::1`) com privilégios de criar e apagar bancos. A suíte cria nomes aleatórios, aplica todas as migrações, executa os casos e apaga o banco efêmero. Ela recusa URLs remotas.
+
+## Anexos de tarefas — configuração manual necessária
+
+Nenhum projeto Supabase nem bucket foi criado automaticamente. Antes de ativar anexos, o operador deve:
+
+1. Criar manualmente um projeto Supabase Free no painel da Supabase.
+2. Criar o bucket **privado** `notable-task-attachments` (ou escolher um nome e configurar a variável correspondente). Não habilite acesso público.
+3. Definir o limite de arquivo do bucket como **10 MiB (10.485.760 bytes)** e permitir somente estes MIME types: `image/jpeg`, `image/png`, `image/webp`, `image/gif` e `application/pdf`.
+4. Configurar no ambiente **do backend** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` e `SUPABASE_STORAGE_BUCKET=notable-task-attachments`. `.env.example` contém apenas exemplos/placeholder. Nunca use a service role no cliente, nunca a inclua em bundle ou commit e nunca a compartilhe. O cliente recebe apenas signed URLs de curta duração.
+
+A autorização é verificada pelo backend Express usando a sessão existente e `userId` do contexto; RLS do Supabase não é a fonte de verdade para autorizar esses acessos. O backend assina upload/download (5 minutos) com a service role, valida os metadados reais do objeto antes de confirmar, e mantém o bucket privado. O cliente envia o arquivo diretamente por `fetch` `PUT` para a signed URL. Sem `SUPABASE_URL`/service role configurados, a API responde “Recurso de anexos não configurado neste ambiente” e o botão de upload fica oculto.
+
+Pendências `pending` com mais de 24 horas podem ser limpas manualmente com `pnpm attachments:cleanup`, após configurar Supabase e `DATABASE_URL` no ambiente apropriado. Não há cron automático.
+
 ## Google Calendar
 
 Para habilitar a conexão OAuth:
@@ -29,6 +46,7 @@ O projeto foi renomeado de **Assistente de Tarefas** para **Notable Tasks**. O n
 ## Dívida técnica conhecida
 
 - Injeção de dependências (`getDb`, `authenticateRequest`, helpers de criptografia) em `googleCalendarOAuth.ts` e `googleCalendarService.ts` amplia a superfície além de I/O. Mitigado por guard de runtime que bloqueia overrides em produção. Refatorar para escopo mínimo na 5.2.
+- A migração `0005_task_attachments` ainda não foi aplicada no TiDB compartilhado; requer um banco de desenvolvimento separado para validar/aplicar sem alterar o schema usado pelo publicado. Acompanhar no backlog S.1.2.
 
 Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
 

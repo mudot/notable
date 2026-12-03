@@ -175,3 +175,70 @@
 .calendar-settings .button-primary,.calendar-settings .button-secondary{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
 .dark .calendar-sync-indicator{color:#b9afff}
 @media(max-width:600px){.calendar-settings .setting-row{align-items:flex-start;flex-direction:column}.calendar-settings .setting-row button{width:100%;justify-content:center}}
+
+
+/* Anexos privados por tarefa: estados claros de envio, limites e ações nos dois temas. */
+.attachment-panel{margin:12px 0 14px;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.attachment-title,.attachment-title>div{display:flex;align-items:center;gap:8px}
+.attachment-title{justify-content:space-between;flex-wrap:wrap;color:var(--ink)}
+.attachment-title>div:first-child>svg{color:var(--purple)}
+.attachment-title b{font-size:11px;font-weight:750}
+.attachment-title>div>span{min-width:18px;height:18px;padding:0 5px;display:grid;place-items:center;border-radius:9px;background:var(--surface-2);color:var(--muted);font-size:9px;font-weight:700}
+.attachment-add{min-height:30px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;font-size:10px}
+.attachment-hint{margin:6px 0 10px;color:var(--muted);font-size:9px;line-height:1.45}
+.attachment-empty{display:flex;flex-direction:column;align-items:center;gap:5px;padding:16px 8px 12px;border:1px dashed var(--line);border-radius:9px;color:var(--muted);text-align:center}
+.attachment-empty>svg{color:var(--purple);opacity:.8;margin-bottom:2px}
+.attachment-empty>span{font-size:10px;font-weight:700;color:var(--ink)}
+.attachment-empty>small{font-size:9px}
+.attachment-muted,.attachment-error{margin:8px 0 2px;color:var(--muted);font-size:10px}
+.attachment-error{color:var(--red)}
+.attachment-upload-state{display:flex;align-items:center;gap:8px;margin:9px 0;padding:10px 11px;border:1px solid color-mix(in srgb,var(--purple) 25%,var(--line));border-radius:9px;background:var(--purple-pale);color:var(--ink);font-size:10px;font-weight:650}
+.attachment-upload-state>span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attachment-upload-state>svg{color:var(--purple)}
+.attachment-spinner{animation:attachmentSpin 1s linear infinite}
+@keyframes attachmentSpin{to{transform:rotate(360deg)}}
+.attachment-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.attachment-item{min-width:0;display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.attachment-file-icon{width:30px;height:30px;flex:none;display:grid;place-items:center;border-radius:8px}
+.attachment-file-icon.is-image{background:#edf4ff;color:#5485bf}
+.attachment-file-icon.is-pdf{background:#fff0ed;color:#c66a5d}
+.attachment-file-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+.attachment-file-info b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:10px;font-weight:700}
+.attachment-file-info small{color:var(--muted);font-size:8px}
+.attachment-action{width:28px;height:28px;flex:none;color:var(--muted)}
+.attachment-action:hover{color:var(--purple)}
+.attachment-delete:hover{color:var(--red)}
+.attachment-quota-error{display:flex;align-items:flex-start;gap:9px;margin-top:10px;padding:10px;border:1px solid #e7aaa4;border-radius:9px;background:#fff2f0;color:#93463f}
+.attachment-quota-error>svg{flex:none;margin-top:1px}
+.attachment-quota-error>div{display:flex;flex-direction:column;gap:4px}
+.attachment-quota-error b{font-size:10px}
+.attachment-quota-error span{font-size:9px;line-height:1.5}
+.dark .attachment-panel{background:var(--surface);border-color:var(--line)}
+.dark .attachment-title,.dark .attachment-file-info b,.dark .attachment-empty>span{color:var(--ink)}
+.dark .attachment-file-icon.is-image{background:#29384b;color:#a4c9f5}
+.dark .attachment-file-icon.is-pdf{background:#432f32;color:#efaaa1}
+.dark .attachment-quota-error{background:#3b292c;border-color:#704348;color:#ffc2bc}
+.dark .attachment-quota-error span{color:#e0b6b2}
+.attachment-fixture-shell{min-height:100vh;padding:32px 18px;background:var(--background);color:var(--ink)}
+.attachment-fixture{max-width:760px;margin:0 auto}
+.attachment-fixture-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin:0 0 20px}
+.attachment-fixture-header h1{margin:7px 0 5px;font-size:26px;letter-spacing:-.6px;color:var(--ink)}
+.attachment-fixture-header p{margin:0;color:var(--muted);font-size:12px;line-height:1.5}
+.attachment-fixture-header>.button-secondary{display:flex;align-items:center;gap:7px;white-space:nowrap}
+.attachment-fixture-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 14px}
+.attachment-fixture-tabs button{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted);font-size:10px;font-weight:650}
+.attachment-fixture-tabs button.active{border-color:var(--purple);background:var(--purple-pale);color:var(--purple)}
+.attachment-fixture-task{display:flex;align-items:flex-start;gap:11px;margin:0 0 12px;padding:15px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow)}
+.attachment-fixture-check{width:27px;height:27px;flex:none;display:grid;place-items:center;border-radius:9px;background:var(--purple-pale);color:var(--purple)}
+.attachment-fixture-task .eyebrow{font-size:8px}
+.attachment-fixture-task h2{margin:4px 0;color:var(--ink);font-size:14px}
+.attachment-fixture-task p{margin:0;color:var(--muted);font-size:10px}
+.attachment-fixture-panel{margin:0;padding:16px}
+.attachment-fixture-panel .attachment-title>div:first-child>span{min-width:19px}
+.fixture-upload b{padding:4px 7px;border-radius:6px;background:var(--surface);color:var(--purple);font-size:8px}
+.attachment-fixture-footnote{margin:12px 2px;color:var(--muted);font-size:9px}
+.dark .attachment-fixture-task,.dark .attachment-fixture-panel{background:var(--surface)}
+.dark .attachment-fixture-tabs button{background:var(--surface);color:var(--muted)}
+.dark .attachment-fixture-tabs button.active{background:var(--purple-pale);color:var(--purple)}
+@media(max-width:600px){.attachment-fixture-shell{padding:20px 12px}.attachment-fixture-header{gap:10px}.attachment-fixture-header h1{font-size:21px}.attachment-fixture-header p{max-width:42vw;font-size:10px}.attachment-fixture-header>.button-secondary{padding:0 8px;font-size:9px}.attachment-fixture-task{padding:12px}.attachment-fixture-panel{padding:13px}.attachment-title{gap:8px}}
+@media(prefers-reduced-motion:reduce){.attachment-spinner{animation:none}}

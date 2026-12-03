@@ -12,6 +12,7 @@ import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./
 import { disconnectGoogleCalendar, getCalendarConnectionStatus, listCalendarMappings, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
 import { GOOGLE_OAUTH_STATE_COOKIE, getGoogleCalendarRedirectUri } from "./googleCalendarOAuth";
 import { ENV } from "./_core/env";
+import { attachmentService, attachmentsConfigured } from "./taskAttachments";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -79,6 +80,25 @@ export const appRouter = router({
       return { filename: `notable-task-${task.id}.ics`, content: createTaskIcs(task) };
     }),
   }),
+  attachment: router({
+    configured: protectedProcedure.query(() => ({ configured: attachmentsConfigured() })),
+    createUploadUrl: protectedProcedure.input(z.object({
+      taskId: z.number().int().positive(),
+      originalName: z.string().min(1).max(1024),
+      mimeType: z.string().min(1).max(127),
+      sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    })).mutation(({ ctx, input }) => attachmentService.createUploadUrl(ctx.user.id, input)),
+    confirm: protectedProcedure.input(z.object({ attachmentId: z.string().uuid() }))
+      .mutation(({ ctx, input }) => attachmentService.confirm(ctx.user.id, input.attachmentId)),
+    list: protectedProcedure.input(z.object({ taskId: z.number().int().positive() }))
+      .query(({ ctx, input }) => attachmentService.list(ctx.user.id, input.taskId)),
+    getDownloadUrl: protectedProcedure.input(z.object({ attachmentId: z.string().uuid() }))
+      .mutation(({ ctx, input }) => attachmentService.getDownloadUrl(ctx.user.id, input.attachmentId)),
+    delete: protectedProcedure.input(z.object({ attachmentId: z.string().uuid() }))
+      .mutation(({ ctx, input }) => attachmentService.delete(ctx.user.id, input.attachmentId)),
+    cancelUpload: protectedProcedure.input(z.object({ attachmentId: z.string().uuid() }))
+      .mutation(({ ctx, input }) => attachmentService.cancelUpload(ctx.user.id, input.attachmentId)),
+  }),
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
@@ -118,6 +138,7 @@ export const appRouter = router({
     }),
     delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();
+      await attachmentService.deleteForTask(ctx.user.id, input.id);
       await db.delete(tasks).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
       return { success: true };
     }),
