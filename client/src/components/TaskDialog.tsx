@@ -34,13 +34,20 @@ const toLocalInput = (date: Date | null | undefined) => {
   return local.toISOString().slice(0, 16);
 };
 
-export default function TaskDialog({ task, categories, onClose, onSave, onDelete, saving }: {
+export default function TaskDialog({ task, categories, onClose, onSave, onDelete, saving, calendarConnected = false, calendarSynced = false, calendarBusy = false, onConnectCalendar, onSyncCalendar, onRemoveCalendar, onExportCalendar }: {
   task: Task | null;
   categories: Category[];
   onClose: () => void;
   onSave: (draft: TaskDraft, id?: number) => void;
   onDelete?: (id: number) => void;
   saving?: boolean;
+  calendarConnected?: boolean;
+  calendarSynced?: boolean;
+  calendarBusy?: boolean;
+  onConnectCalendar?: () => void;
+  onSyncCalendar?: () => void;
+  onRemoveCalendar?: () => void;
+  onExportCalendar?: () => void;
 }) {
   const utils = trpc.useUtils();
   const [draft, setDraft] = useState<TaskDraft>(emptyDraft);
@@ -97,6 +104,8 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
         <div className="form-row"><label className="field-label">Categoria<select value={draft.categoryId ?? ""} onChange={event => update("categoryId", event.target.value ? Number(event.target.value) : null)}><option value="">Sem categoria</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
           <label className="field-label">Status<select value={draft.status} onChange={event => update("status", event.target.value as TaskDraft["status"])}><option value="todo">A fazer</option><option value="in_progress">Em andamento</option><option value="done">Concluída</option></select></label></div>
         <label className="field-label">Lembrete<select value={draft.reminderMinutes ?? "none"} onChange={event => update("reminderMinutes", event.target.value === "none" ? null : Number(event.target.value))}><option value="none">Sem lembrete</option><option value={15}>15 minutos antes</option><option value={60}>1 hora antes</option><option value={1440}>1 dia antes</option><option value={10080}>1 semana antes</option></select></label>
+
+        {task?.dueAt && <section className="calendar-task-actions" aria-label="Ações do calendário"><div><b>{calendarSynced ? "Sincronizada com o calendário" : "Adicionar ao calendário"}</b><small>{calendarSynced ? "O evento existente será atualizado quando solicitado." : calendarConnected ? "Envie esta tarefa ao Google Calendar quando quiser." : "Conecte sua conta ou exporte um arquivo .ics."}</small></div><div className="calendar-task-buttons">{calendarConnected ? <button type="button" className="button-secondary" disabled={calendarBusy} onClick={onSyncCalendar}><CalendarDays size={15}/>{calendarSynced ? "Atualizar evento" : "Enviar para o calendário"}</button> : <button type="button" className="button-secondary" disabled={calendarBusy} onClick={onConnectCalendar}><CalendarDays size={15}/>Conectar Google Calendar</button>}<button type="button" className="button-quiet" onClick={onExportCalendar}><CalendarDays size={15}/>Exportar .ics</button>{calendarSynced && calendarConnected && <button type="button" className="button-quiet calendar-remove-action" disabled={calendarBusy} onClick={onRemoveCalendar}><Trash2 size={14}/>Remover evento</button>}</div></section>}
 
         <section className="checklist-editor"><div className="checklist-heading"><div><b>Checklist</b><small>{task ? `${completeCount}/${checklistData.length} concluídas` : `${draft.checklist.length} subtarefas`}</small></div>{task && checklistData.length > 0 && <div className="checklist-progress"><i style={{ width: `${Math.round(completeCount / checklistData.length * 100)}%` }}/></div>}</div>
           {task ? <>{checklistData.map(item => <div className={`subtask-item ${item.done ? "subtask-done" : ""}`} key={item.id}><button type="button" className={`subtask-check ${item.done ? "checked" : ""}`} aria-label={item.done ? "Reabrir subtarefa" : "Concluir subtarefa"} onClick={() => updateSubtask.mutate({ id: item.id, done: !item.done })}>{item.done && <Check size={12}/>}</button><span>{item.title}</span><button type="button" className="subtask-delete" aria-label="Excluir subtarefa" onClick={() => deleteSubtask.mutate({ id: item.id })}><X size={14}/></button></div>)}<div className="subtask-add"><input placeholder="Adicionar uma subtarefa…" maxLength={240} value={subtaskInput} onChange={event => setSubtaskInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (subtaskInput.trim()) createSubtask.mutate({ taskId: task.id, titles: [subtaskInput.trim()] }); } }}/><button type="button" aria-label="Adicionar subtarefa" disabled={!subtaskInput.trim()} onClick={() => { if (subtaskInput.trim()) createSubtask.mutate({ taskId: task.id, titles: [subtaskInput.trim()] }); }}><Plus size={16}/></button></div></> : <>{draft.checklist.map((item, index) => <div className="subtask-item draft-subtask" key={`${item}-${index}`}><span className="subtask-check draft-check"/><span>{item}</span><button type="button" className="subtask-delete" aria-label={`Remover ${item}`} onClick={() => update("checklist", draft.checklist.filter((_, i) => i !== index))}><X size={14}/></button></div>)}<div className="subtask-add"><input placeholder="Adicionar subtarefa ao modelo…" maxLength={240} value={subtaskInput} onChange={event => setSubtaskInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addDraftSubtask(); } }}/><button type="button" aria-label="Adicionar subtarefa" disabled={!subtaskInput.trim()} onClick={addDraftSubtask}><Plus size={16}/></button></div></>}

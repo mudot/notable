@@ -166,3 +166,12 @@
 
 @media(max-width:680px){.assistant-top{width:28px;height:30px;flex:none}.theme-switch{width:28px}.notification-top{width:26px}.topbar-actions{gap:3px}.search-box{width:min(30vw,140px)}}
 @media(max-width:380px){.search-box{width:min(25vw,110px)}.breadcrumbs b{max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+
+/* Google Calendar: status discreto, painel de conexão e ações em ambos os temas. */
+.calendar-sync-indicator{display:inline-flex;align-items:center;gap:4px;color:var(--purple);font-size:10px;font-weight:600}
+.calendar-settings .setting-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding-top:14px}
+.calendar-settings .setting-row>div{display:flex;flex-direction:column;gap:4px}
+.calendar-settings .setting-row small,.calendar-settings .settings-title p{color:var(--muted);line-height:1.5}
+.calendar-settings .button-primary,.calendar-settings .button-secondary{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.dark .calendar-sync-indicator{color:#b9afff}
+@media(max-width:600px){.calendar-settings .setting-row{align-items:flex-start;flex-direction:column}.calendar-settings .setting-row button{width:100%;justify-content:center}}

@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, datetime, index, boolean } from "drizzle-orm/mysql-core";
+import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, datetime, index, boolean, uniqueIndex } from "drizzle-orm/mysql-core";
 import { relations } from "drizzle-orm";
 
 export const users = mysqlTable("users", {
@@ -56,11 +56,40 @@ export const taskTemplates = mysqlTable("task_templates", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, table => ({ ownerIdx: index("task_templates_user_id_idx").on(table.userId) }));
 
-export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates) }));
+export const googleCalendarConnections = mysqlTable("google_calendar_connections", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  accessTokenCiphertext: text("accessTokenCiphertext").notNull(),
+  refreshTokenCiphertext: text("refreshTokenCiphertext").notNull(),
+  expiresAt: datetime("expiresAt", { mode: "date" }).notNull(),
+  scope: varchar("scope", { length: 512 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({ userUnique: uniqueIndex("google_calendar_connections_user_unique").on(table.userId) }));
+
+export const taskCalendarEvents = mysqlTable("task_calendar_events", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  taskId: int("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  eventId: varchar("eventId", { length: 512 }).notNull(),
+  syncedTitle: varchar("syncedTitle", { length: 240 }).notNull(),
+  syncedDescription: text("syncedDescription"),
+  syncedStartAt: datetime("syncedStartAt", { mode: "date" }).notNull(),
+  syncedEndAt: datetime("syncedEndAt", { mode: "date" }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  userTaskUnique: uniqueIndex("task_calendar_events_user_task_unique").on(table.userId, table.taskId),
+  ownerIdx: index("task_calendar_events_user_id_idx").on(table.userId),
+}));
+
+export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates), calendarConnections: many(googleCalendarConnections), calendarEvents: many(taskCalendarEvents) }));
 export const tasksRelations = relations(tasks, ({ one, many }) => ({ user: one(users, { fields: [tasks.userId], references: [users.id] }), category: one(categories, { fields: [tasks.categoryId], references: [categories.id] }), subtasks: many(subtasks) }));
 export const categoriesRelations = relations(categories, ({ one, many }) => ({ user: one(users, { fields: [categories.userId], references: [users.id] }), tasks: many(tasks), taskTemplates: many(taskTemplates) }));
 export const subtasksRelations = relations(subtasks, ({ one }) => ({ user: one(users, { fields: [subtasks.userId], references: [users.id] }), task: one(tasks, { fields: [subtasks.taskId], references: [tasks.id] }) }));
 export const taskTemplatesRelations = relations(taskTemplates, ({ one }) => ({ user: one(users, { fields: [taskTemplates.userId], references: [users.id] }), category: one(categories, { fields: [taskTemplates.categoryId], references: [categories.id] }) }));
+export const googleCalendarConnectionsRelations = relations(googleCalendarConnections, ({ one }) => ({ user: one(users, { fields: [googleCalendarConnections.userId], references: [users.id] }) }));
+export const taskCalendarEventsRelations = relations(taskCalendarEvents, ({ one }) => ({ user: one(users, { fields: [taskCalendarEvents.userId], references: [users.id] }), task: one(tasks, { fields: [taskCalendarEvents.taskId], references: [tasks.id] }) }));
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
@@ -68,3 +97,5 @@ export type Task = typeof tasks.$inferSelect;
 export type Category = typeof categories.$inferSelect;
 export type Subtask = typeof subtasks.$inferSelect;
 export type TaskTemplate = typeof taskTemplates.$inferSelect;
+export type GoogleCalendarConnection = typeof googleCalendarConnections.$inferSelect;
+export type TaskCalendarEvent = typeof taskCalendarEvents.$inferSelect;

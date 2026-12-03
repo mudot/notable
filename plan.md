@@ -1,4 +1,4 @@
-# Plano — Assistente de Tarefas
+# Plano — Notable Tasks
 
 ## Abordagem de implementação
 

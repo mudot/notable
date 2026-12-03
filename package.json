@@ -1,5 +1,6 @@
 {
-  "name": "assisttask",
+  "name": "notable-tasks",
+  "description": "Organizador pessoal de tarefas com assistente inteligente e integração com calendário.",
   "version": "1.0.0",
   "type": "module",
   "license": "MIT",

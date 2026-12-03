@@ -8,6 +8,10 @@ import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
+import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
+import { disconnectGoogleCalendar, getCalendarConnectionStatus, listCalendarMappings, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
+import { GOOGLE_OAUTH_STATE_COOKIE, getGoogleCalendarRedirectUri } from "./googleCalendarOAuth";
+import { ENV } from "./_core/env";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -51,6 +55,29 @@ export const appRouter = router({
   system: systemRouter,
   assistant: router({
     chat: protectedProcedure.input(taskAssistantInput).mutation(({ ctx, input }) => chatWithTaskAssistant(ctx.user.id, input)),
+  }),
+  calendar: router({
+    connectionStatus: protectedProcedure.query(({ ctx }) => getCalendarConnectionStatus(ctx.user.id)),
+    mappings: protectedProcedure.query(({ ctx }) => listCalendarMappings(ctx.user.id)),
+    authorizationUrl: protectedProcedure.mutation(({ ctx }) => {
+      if (!ENV.googleCalendarClientId || !ENV.googleCalendarClientSecret) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O Google Calendar ainda não está configurado. Adicione as credenciais do Google no ambiente do servidor." });
+      }
+      const state = createOAuthState();
+      const redirectUri = getGoogleCalendarRedirectUri(ctx.req);
+      ctx.res.cookie(GOOGLE_OAUTH_STATE_COOKIE, state, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 10 * 60_000 });
+      return { url: buildGoogleAuthorizationUrl({ state, redirectUri, clientId: ENV.googleCalendarClientId }) };
+    }),
+    disconnect: protectedProcedure.mutation(({ ctx }) => disconnectGoogleCalendar(ctx.user.id)),
+    syncTask: protectedProcedure.input(z.object({ taskId: z.number().int().positive() })).mutation(({ ctx, input }) => syncTaskToGoogleCalendar(ctx.user.id, input.taskId)),
+    removeTaskEvent: protectedProcedure.input(z.object({ taskId: z.number().int().positive() })).mutation(({ ctx, input }) => removeTaskFromGoogleCalendar(ctx.user.id, input.taskId)),
+    exportIcs: protectedProcedure.input(z.object({ taskId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      const db = await database();
+      const [task] = await db.select().from(tasks).where(and(eq(tasks.id, input.taskId), eq(tasks.userId, ctx.user.id))).limit(1);
+      if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+      if (!task.dueAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Adicione uma data e hora à tarefa antes de exportar." });
+      return { filename: `notable-task-${task.id}.ics`, content: createTaskIcs(task) };
+    }),
   }),
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
