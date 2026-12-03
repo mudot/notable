@@ -1,10 +1,11 @@
+import { lazy, Suspense } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import Home from "./pages/Home";
+const Home = lazy(() => import("@/pages/Home"));
 import CalendarVisualFixture from "./pages/CalendarVisualFixture";
 import AttachmentsVisualFixture from "@/pages/AttachmentsVisualFixture";
 import RecurrenceVisualFixture from "@/pages/RecurrenceVisualFixture";
@@ -14,7 +15,7 @@ function Router() {
     {import.meta.env.DEV && <Route path="/__dev/calendar-visual" component={CalendarVisualFixture} />}
     {import.meta.env.DEV && <Route path="/__dev/attachments-visual" component={AttachmentsVisualFixture} />}
     {import.meta.env.DEV && <Route path="/__dev/recurrence-visual" component={RecurrenceVisualFixture} />}
-    <Route path="/" component={Home} />
+    <Route path="/">{() => <Suspense fallback={<div className="loading-screen">Carregando seu espaço…</div>}><Home /></Suspense>}</Route>
     <Route path="/404" component={NotFound} />
     <Route component={NotFound} />
   </Switch>;

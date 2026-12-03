@@ -21,6 +21,7 @@ function isReadStatement(query: unknown): boolean {
   return typeof sql === "string" && /^\s*(select|show)\b/i.test(sql);
 }
 
+let _pool: mysql.Pool | null = null;
 function createDb(uri: string) {
   const pool = mysql.createPool({
     uri,
@@ -29,6 +30,7 @@ function createDb(uri: string) {
     maxIdle: 5,
     idleTimeout: IDLE_TIMEOUT_MS,
   });
+  _pool = pool;
 
   // Retry a read once on another connection when its connection was lost.
   // Writes are not retried: a lost connection cannot tell whether they applied.
@@ -61,6 +63,13 @@ export async function getDb() {
     }
   }
   return _db;
+}
+
+export async function closeDbForTests() {
+  if (process.env.NODE_ENV !== "test") throw new Error("closeDbForTests só pode ser usado em NODE_ENV=test");
+  await _pool?.end();
+  _pool = null;
+  _db = null;
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {

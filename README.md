@@ -45,7 +45,6 @@ O projeto foi renomeado de **Assistente de Tarefas** para **Notable Tasks**. O n
 
 ## Dívida técnica conhecida
 
-- Injeção de dependências (`getDb`, `authenticateRequest`, helpers de criptografia) em `googleCalendarOAuth.ts` e `googleCalendarService.ts` amplia a superfície além de I/O. Mitigado por guard de runtime que bloqueia overrides em produção. Refatorar para escopo mínimo na 5.2.
 - A migração `0005_task_attachments` ainda não foi aplicada no TiDB compartilhado; requer um banco de desenvolvimento separado para validar/aplicar sem alterar o schema usado pelo publicado. Acompanhar no backlog S.1.2.
 
 Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
@@ -65,4 +64,8 @@ As tarefas podem repetir diariamente, semanalmente, mensalmente ou anualmente, c
 - `Esc`: fechar modal, painel ou navegação móvel.
 - `/`: focar a busca.
 
-O build atualmente pode emitir aviso de chunk JavaScript acima de 500 kB; dividir o bundle é uma oportunidade futura de otimização de performance.
+O carregamento das páginas usa divisão por rota e os vendors principais são separados em chunks para reduzir o JavaScript inicial.
+
+## Acessibilidade
+
+Os botões de ação compostos apenas por ícones têm nomes acessíveis (`aria-label`), incluindo controles de tarefa, anexos, navegação, conta e fechamento de diálogos. Os controles interativos exibem um contorno de foco `:focus-visible` de alto contraste nos temas claro e escuro. Os atalhos de teclado `N`, `Esc` e `/` também estão documentados acima.

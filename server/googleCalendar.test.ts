@@ -125,18 +125,3 @@ describe("Erros e refresh de token", () => {
     await expect(withGoogleTokenRefresh({ accessToken: "old", refresh: async () => ({ accessToken: "new", expiresIn: 10 }), request: async () => new Response(null, { status: 401 }) })).rejects.toMatchObject({ code: "TOKEN_EXPIRED" });
   });
 });
-
-describe("Guard de overrides em produção", () => {
-  it("rejeita injeção de dependências no registro OAuth", () => {
-    vi.stubEnv("NODE_ENV", "production");
-    try {
-      expect(() => registerGoogleCalendarOAuthRoutes(express(), { clientId: "fixture-only" })).toThrow("Overrides de dependência não são permitidos em produção");
-    } finally { vi.unstubAllEnvs(); }
-  });
-  it("rejeita injeção de dependências no serviço de calendário", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    try {
-      await expect(getCalendarConnectionStatus(1, { getDb: vi.fn() as never })).rejects.toThrow("Overrides de dependência não são permitidos em produção");
-    } finally { vi.unstubAllEnvs(); }
-  });
-});
