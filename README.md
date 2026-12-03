@@ -4,14 +4,30 @@ Organizador pessoal de tarefas com assistente inteligente, persistência por con
 
 - `pnpm dev`: development server; honors `PORT` (default 3000).
 - `pnpm build` / `pnpm start`: build and serve `dist/index.js` and `dist/public/`.
-- `pnpm db:migrate`: apply checked-in migrations. `pnpm db:push`: generate and apply new schema changes.
+- Migrações: veja “Ambientes de Banco de Dados”; os comandos Drizzle são protegidos e usam somente `DEV_DATABASE_URL`.
 - `pnpm check` / `pnpm test`: types and application tests.
 
 ### Banco de dados
 
 O ambiente gerenciado do projeto utiliza **TiDB Cloud Serverless**, compatível com o protocolo MySQL (versão reportada: `8.0.11-TiDB-v8.5.3-serverless`). O schema e as migrações Drizzle usam o dialeto MySQL; a paridade com MySQL padrão é aproximada e recursos específicos do servidor devem ser validados. MariaDB local é usado somente em testes isolados de integração, não como substituto da validação de comportamentos exclusivos do TiDB.
 
-As migrações `0005_task_attachments.sql` e `0006_recurring_tasks.sql` foram aplicadas no TiDB compartilhado em 03/12/2026 para sincronizar o schema. O TiDB continua compartilhado entre Preview e a aplicação publicada; até existir um banco estritamente de desenvolvimento, qualquer DDL futuro nesse banco exige aprovação explícita e validação prévia em ambiente isolado.
+As migrações `0005_task_attachments.sql` e `0006_recurring_tasks.sql` foram aplicadas no TiDB compartilhado em 03/12/2026. O TiDB continua compartilhado entre Preview e a aplicação publicada; não o use como banco de desenvolvimento. O provisionamento do banco separado de desenvolvimento continua pendente (S.1.2).
+
+## Ambientes de Banco de Dados
+
+**NUNCA rode migrações apontando para o banco de produção.** Não existe script de migração de produção neste repositório.
+
+`DATABASE_URL` continua sendo a variável de runtime da aplicação, preservando a configuração atual do Preview. `DEV_DATABASE_URL` é o único alvo aceito pelo Drizzle. `PROD_DATABASE_URL` é somente uma referência opcional para comparação/bloqueio: não é lida pelo runtime nem por scripts de migração. Configure `DEV_DATABASE_URL` para um banco separado (local ou uma instância de desenvolvimento); depois de provisioná-lo, configure também `DATABASE_URL` do ambiente de desenvolvimento para esse mesmo banco para que a aplicação use os dados isolados. Não copie valores reais de produção para arquivos versionados.
+
+Exemplo local com MariaDB 10.11 via Docker (somente desenvolvimento):
+
+```sh
+docker run --name notable-dev-db -e MARIADB_ROOT_PASSWORD=devroot -e MARIADB_DATABASE=notable_tasks_dev -e MARIADB_USER=notable -e MARIADB_PASSWORD=dev_password -p 3306:3306 -d mariadb:10.11
+```
+
+No `.env` local, defina `DEV_DATABASE_URL=mysql://notable:dev_password@127.0.0.1:3306/notable_tasks_dev` e, para o runtime local, o mesmo destino em `DATABASE_URL`. `drizzle.config.ts` lê exclusivamente `DEV_DATABASE_URL`; não há fallback de migração para `DATABASE_URL`. `pnpm db:migrate` e `pnpm db:migrate:dev` aplicam migrações existentes; `pnpm db:push` e `pnpm db:push:dev` também geram schema e aplicam mudanças. Todos recusam `NODE_ENV=production`, exigem `DEV_DATABASE_URL`, recusam igualdade com `PROD_DATABASE_URL` e exigem confirmação explícita.
+
+Comando recomendado: `pnpm run db:migrate:dev -- --confirm-dev` (ou `pnpm run db:push:dev -- --confirm-dev` para geração + aplicação). Sem `--confirm-dev`, os comandos encerram sem executar Drizzle. Não configure a flag em `.env`; passe-a apenas no comando que você revisou e confirmou. Nunca use esses scripts para produção.
 
 Para habilitar os testes E2E isolados, defina `ATTACHMENT_E2E_ADMIN_URL` (e `GCAL_E2E_ADMIN_URL`, para os E2E existentes) para um servidor MariaDB exclusivamente local (`localhost`, `127.0.0.1` ou `::1`) com privilégios de criar e apagar bancos. A suíte cria nomes aleatórios, aplica todas as migrações, executa os casos e apaga o banco efêmero. Ela recusa URLs remotas.
 
@@ -34,7 +50,7 @@ Para habilitar a conexão OAuth:
 
 1. No Google Cloud Console, habilite Google Calendar API e crie credenciais OAuth 2.0 do tipo **Aplicativo da Web**.
 2. Configure no `.env` do servidor `GOOGLE_CALENDAR_CLIENT_ID` e `GOOGLE_CALENDAR_CLIENT_SECRET`. Opcionalmente, defina `GOOGLE_CALENDAR_REDIRECT_URI`; caso contrário, a aplicação calcula `/api/calendar/google/callback` a partir do host. Cadastre essa URI exata como URI de redirecionamento autorizada.
-3. Antes de usar a integração em qualquer ambiente, aplique as migrações pendentes do projeto: `pnpm db:migrate`. O comando conecta ao banco definido por `DATABASE_URL`. Esta migração cria as tabelas de conexão e mapeamento; não execute contra produção sem o processo operacional de aprovação aplicável.
+3. Antes de usar a integração em qualquer ambiente, aplique as migrações no banco de desenvolvimento isolado com `pnpm run db:migrate:dev -- --confirm-dev`; o Drizzle lê apenas `DEV_DATABASE_URL`. Não há comando de migração de produção.
 4. Reinicie o servidor. O OAuth solicita somente `https://www.googleapis.com/auth/calendar.events`; access/refresh tokens são cifrados e mantidos no servidor. Nunca versione `.env` nem exponha o client secret no navegador.
 
 A exportação `.ics` das tarefas com data e hora é um fallback local e **não exige OAuth**. A duração padrão exportada é de 30 minutos.

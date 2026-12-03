@@ -1,6 +1,6 @@
 {
   "name": "notable-tasks",
-  "description": "Organizador pessoal de tarefas com assistente inteligente e integração com calendário.",
+  "description": "Organizador pessoal de tarefas com assistente inteligente e integra\u00e7\u00e3o com calend\u00e1rio.",
   "version": "1.0.0",
   "type": "module",
   "license": "MIT",
@@ -11,11 +11,13 @@
     "check": "tsc --noEmit",
     "format": "prettier --write .",
     "test": "vitest run",
-    "db:push": "drizzle-kit generate && drizzle-kit migrate",
-    "db:migrate": "drizzle-kit migrate",
+    "db:push": "tsx scripts/dev-db-command.ts push",
+    "db:migrate": "tsx scripts/dev-db-command.ts migrate",
     "attachments:cleanup": "tsx scripts/cleanup-orphan-attachments.ts",
     "dev:static": "vite --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
-    "build:static": "vite build"
+    "build:static": "vite build",
+    "db:push:dev": "tsx scripts/dev-db-command.ts push",
+    "db:migrate:dev": "tsx scripts/dev-db-command.ts migrate"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",

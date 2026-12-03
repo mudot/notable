@@ -1,15 +1,17 @@
 import { defineConfig } from "drizzle-kit";
 
-const connectionString = process.env.DATABASE_URL;
+if (process.env.DRIZZLE_MIGRATION_TARGET !== "development" || process.env.DRIZZLE_DEV_CONFIRMED !== "1") {
+  throw new Error("Migrações bloqueadas: use pnpm run db:migrate:dev -- --confirm-dev; apenas o alvo DEV_DATABASE_URL é permitido.");
+}
+
+const connectionString = process.env.DEV_DATABASE_URL;
 if (!connectionString) {
-  throw new Error("DATABASE_URL is required to run drizzle commands");
+  throw new Error("DEV_DATABASE_URL é obrigatória para comandos Drizzle; DATABASE_URL não é usada como fallback de migração.");
 }
 
 export default defineConfig({
   schema: "./drizzle/schema.ts",
   out: "./drizzle",
   dialect: "mysql",
-  dbCredentials: {
-    url: connectionString,
-  },
+  dbCredentials: { url: connectionString },
 });

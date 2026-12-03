@@ -93,9 +93,9 @@ describeE2E("Anexos E2E (MariaDB efêmero; SDK/fetch Supabase mockados)", () => 
     try {
       await admin.query(`CREATE DATABASE \`${databaseName}\``);
       const testUrl = `${parsed.protocol}//${parsed.username}:${parsed.password}@${parsed.host}/${databaseName}`;
-      execFileSync("pnpm", ["db:migrate"], {
+      execFileSync("pnpm", ["run", "db:migrate:dev", "--", "--confirm-dev"], {
         cwd: process.cwd(),
-        env: { ...process.env, DATABASE_URL: testUrl, DRIZZLE_DATABASE_URL: testUrl },
+        env: { ...process.env, DATABASE_URL: testUrl, DEV_DATABASE_URL: testUrl },
         stdio: "pipe",
       });
       pool = mysql.createPool(testUrl);

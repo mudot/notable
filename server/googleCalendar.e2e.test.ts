@@ -75,15 +75,16 @@ describeE2E("Google Calendar E2E (MariaDB efêmero; fetch Google mockado)", () =
     try {
       await admin.query(`CREATE DATABASE \`${databaseName}\``);
       const testUrl = `${adminBase}/${databaseName}`;
-      for (const key of ["DATABASE_URL", "MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
+      for (const key of ["DATABASE_URL", "DEV_DATABASE_URL", "MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
       process.env.DATABASE_URL = testUrl;
+      process.env.DEV_DATABASE_URL = testUrl;
       process.env.MANUS_JWT_SECRET = TEST_SECRET;
       process.env.GOOGLE_CALENDAR_CLIENT_ID = "e2e-client";
       process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "e2e-secret";
       process.env.GOOGLE_CALENDAR_REDIRECT_URI = "https://notable.test/api/calendar/google/callback";
-      execFileSync("pnpm", ["db:migrate"], {
+      execFileSync("pnpm", ["run", "db:migrate:dev", "--", "--confirm-dev"], {
         cwd: process.cwd(),
-        env: { ...process.env, DATABASE_URL: testUrl, DRIZZLE_DATABASE_URL: testUrl },
+        env: { ...process.env, DATABASE_URL: testUrl, DEV_DATABASE_URL: testUrl },
         stdio: "pipe",
       });
       db = (await getDb())!;

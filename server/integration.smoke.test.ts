@@ -45,10 +45,10 @@ describeDb("Fumaça integrada da jornada Notable Tasks (MariaDB efêmero)", () =
     try {
       await admin.query(`CREATE DATABASE \`${databaseName}\``);
       const testUrl = `${adminBase}/${databaseName}`;
-      for (const key of ["DATABASE_URL", "MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET"]) oldEnv[key] = process.env[key];
-      process.env.DATABASE_URL = testUrl; process.env.MANUS_JWT_SECRET = TEST_SECRET;
+      for (const key of ["DATABASE_URL", "DEV_DATABASE_URL", "MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET"]) oldEnv[key] = process.env[key];
+      process.env.DATABASE_URL = testUrl; process.env.DEV_DATABASE_URL = testUrl; process.env.MANUS_JWT_SECRET = TEST_SECRET;
       process.env.GOOGLE_CALENDAR_CLIENT_ID = "smoke-client"; process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "smoke-secret";
-      execFileSync("pnpm", ["db:migrate"], { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: testUrl, DRIZZLE_DATABASE_URL: testUrl }, stdio: "pipe" });
+      execFileSync("pnpm", ["run", "db:migrate:dev", "--", "--confirm-dev"], { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: testUrl, DEV_DATABASE_URL: testUrl }, stdio: "pipe" });
       db = (await getDb())!;
       inspector = await mysql.createConnection(testUrl);
       await reset();
