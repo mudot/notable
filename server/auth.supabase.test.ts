@@ -3,9 +3,12 @@ import { sdk } from "./_core/sdk";
 import * as db from "./db";
 import type { Request } from "express";
 
-const authMocks = vi.hoisted(() => ({ getUser: vi.fn() }));
+const authMocks = vi.hoisted(() => ({ getUser: vi.fn(), createClient: vi.fn() }));
 vi.mock("@supabase/supabase-js", () => ({
-  createClient: vi.fn(() => ({ auth: { getUser: authMocks.getUser } })),
+  createClient: (...args: unknown[]) => {
+    authMocks.createClient(...args);
+    return { auth: { getUser: authMocks.getUser } };
+  },
 }));
 vi.mock("./db", () => ({ upsertUser: vi.fn(), getUserByOpenId: vi.fn() }));
 
@@ -19,9 +22,10 @@ afterEach(() => {
 });
 
 describe("Supabase Auth access-token verification", () => {
-  it("delegates ES256-compatible token verification to Supabase Auth and upserts the verified subject", async () => {
+  it("validates the exact Bearer token using a separate anon-key Auth client", async () => {
     vi.stubEnv("SUPABASE_URL", url);
-    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "server-service-role-test-only");
+    vi.stubEnv("SUPABASE_ANON_KEY", "server-anon-key-test-only");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "must-not-validate-user-token");
     authMocks.getUser.mockResolvedValue({
       data: { user: { id: sub, email: "person@example.com", user_metadata: { full_name: "Test Person" } } },
       error: null,
@@ -32,6 +36,9 @@ describe("Supabase Auth access-token verification", () => {
     });
 
     const user = await sdk.authenticateRequest(request("opaque-access-token"));
+    expect(authMocks.createClient).toHaveBeenCalledWith(url, "server-anon-key-test-only", {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
     expect(authMocks.getUser).toHaveBeenCalledWith("opaque-access-token");
     expect(user.openId).toBe(sub);
     expect(db.upsertUser).toHaveBeenCalledWith(expect.objectContaining({
@@ -41,15 +48,15 @@ describe("Supabase Auth access-token verification", () => {
 
   it("rejects tokens that Supabase Auth cannot verify", async () => {
     vi.stubEnv("SUPABASE_URL", url);
-    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "server-service-role-test-only");
+    vi.stubEnv("SUPABASE_ANON_KEY", "server-anon-key-test-only");
     authMocks.getUser.mockResolvedValue({ data: { user: null }, error: new Error("invalid signature") });
     await expect(sdk.authenticateRequest(request("invalid-token"))).rejects.toThrow();
     expect(db.upsertUser).not.toHaveBeenCalled();
   });
 
-  it("requires a configured URL and service role key", async () => {
+  it("requires a configured URL and anon key for Auth validation", async () => {
     vi.stubEnv("SUPABASE_URL", url);
-    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+    vi.stubEnv("SUPABASE_ANON_KEY", "");
     await expect(sdk.authenticateRequest(request("some-token"))).rejects.toThrow();
     expect(authMocks.getUser).not.toHaveBeenCalled();
   });

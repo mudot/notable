@@ -20,3 +20,25 @@ export async function getActiveSupabaseAccessToken(client:SupabaseAuthSessionCli
  if(!session?.access_token) throw new Error("Sua sessão não está ativa. Entre novamente para enviar a imagem.");
  return session.access_token;
 }
+
+/** Envia com o access token atual; se o servidor devolver 401, renova e repete uma única vez. */
+export async function fetchWithSupabaseAuthRetry(
+ client:SupabaseAuthSessionClient,
+ input:RequestInfo|URL,
+ init:RequestInit,
+ fetcher:typeof fetch=fetch,
+) {
+ const send=async(token:string)=>{
+  const headers=new Headers(init.headers);
+  headers.set("Authorization",`Bearer ${token}`);
+  return fetcher(input,{...init,headers});
+ };
+ const accessToken=await getActiveSupabaseAccessToken(client);
+ const response=await send(accessToken);
+ if(response.status!==401) return response;
+ const refreshed=await client.auth.refreshSession();
+ if(refreshed.error||!refreshed.data.session?.access_token){
+  throw new Error("Sua sessão expirou e não pôde ser renovada. Entre novamente.");
+ }
+ return send(refreshed.data.session.access_token);
+}

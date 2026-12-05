@@ -27,9 +27,12 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  vi.unstubAllEnvs();
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("SUPABASE_URL", "https://project.supabase.co");
+  vi.stubEnv("SUPABASE_ANON_KEY", "server-anon-key-test-only");
   mocks.authenticateRequest.mockResolvedValue(user);
   mocks.uploadFile.mockResolvedValue({ id: "scan-id", name: "photo.jpg", downloadUrl: "https://signed.example/file" });
 });
@@ -60,8 +63,20 @@ describe("POST /api/scans/upload", () => {
     form.append("file", new Blob(["payload"], { type: "image/jpeg" }), "photo.jpg");
     const response = await fetch(`${origin}/api/scans/upload`, { method: "POST", body: form });
     expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ error: expect.stringContaining("Sessão Supabase inválida") });
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("Access token Supabase ausente, inválido ou expirado") });
     expect(mocks.uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("reports a server configuration error rather than a session error when Auth keys are missing", async () => {
+    vi.stubEnv("SUPABASE_ANON_KEY", "");
+    const response = await fetch(`${origin}/api/scans/upload`, {
+      method: "POST",
+      headers: { Authorization: "Bearer some-token" },
+      body: new FormData(),
+    });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("não está configurada no servidor") });
+    expect(mocks.authenticateRequest).not.toHaveBeenCalled();
   });
 
   it("rejects requests without an image", async () => {

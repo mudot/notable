@@ -12,12 +12,13 @@ class SDKServer {
     const authorization = req.headers.authorization;
     if (!authorization?.startsWith("Bearer ")) throw ForbiddenError("Missing bearer token");
     const token = authorization.slice(7).trim();
-    if (!token || !ENV.supabaseUrl || !ENV.supabaseServiceRoleKey) {
+    if (!token || !ENV.supabaseUrl || !ENV.supabaseAnonKey) {
       throw ForbiddenError("Supabase authentication is not configured");
     }
 
-    // Let Supabase Auth validate the access token against the project's active signing keys.
-    const authClient = createClient(ENV.supabaseUrl, ENV.supabaseServiceRoleKey, {
+    // This Auth-only client uses the public anon key. Storage operations create an
+    // independent server-only client with the Service Role Key in scanService.
+    const authClient = createClient(ENV.supabaseUrl, ENV.supabaseAnonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
     const { data, error } = await authClient.auth.getUser(token);

@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import type { User } from "../drizzle/schema";
 import { scanService, MAX_SCAN_BYTES } from "./scanService";
 import { sdk } from "./_core/sdk";
+import { ENV } from "./_core/env";
 
 const receiveImage = multer({
   storage: multer.memoryStorage(),
@@ -11,11 +12,15 @@ const receiveImage = multer({
 });
 
 const requireSupabaseUser: RequestHandler = (req, res, next) => {
+  if (!ENV.supabaseUrl || !ENV.supabaseAnonKey) {
+    res.status(503).json({ error: "Autenticação Supabase não está configurada no servidor." });
+    return;
+  }
   void sdk.authenticateRequest(req).then(user => {
     res.locals.authenticatedUser = user;
     next();
   }).catch(() => {
-    res.status(401).json({ error: "Sessão Supabase inválida ou expirada. Entre novamente." });
+    res.status(401).json({ error: "Access token Supabase ausente, inválido ou expirado. Atualize a sessão e tente novamente." });
   });
 };
 
@@ -46,7 +51,7 @@ const upload: RequestHandler = (req, res) => {
   void (async () => {
     const user = res.locals.authenticatedUser as User | undefined;
     if (!user) {
-      res.status(401).json({ error: "Sessão Supabase inválida ou expirada. Entre novamente." });
+      res.status(401).json({ error: "Access token Supabase ausente, inválido ou expirado. Atualize a sessão e tente novamente." });
       return;
     }
     const file = req.file;
