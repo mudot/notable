@@ -1,0 +1,74 @@
+import type { Express, RequestHandler } from "express";
+import multer from "multer";
+import { TRPCError } from "@trpc/server";
+import type { User } from "../drizzle/schema";
+import { scanService, MAX_SCAN_BYTES } from "./scanService";
+import { sdk } from "./_core/sdk";
+
+const receiveImage = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_SCAN_BYTES, files: 1, fields: 0, parts: 1 },
+});
+
+const requireSupabaseUser: RequestHandler = (req, res, next) => {
+  void sdk.authenticateRequest(req).then(user => {
+    res.locals.authenticatedUser = user;
+    next();
+  }).catch(() => {
+    res.status(401).json({ error: "Sessão Supabase inválida ou expirada. Entre novamente." });
+  });
+};
+
+const parseMultipartImage: RequestHandler = (req, res, next) => {
+  receiveImage.single("file")(req, res, error => {
+    if (!error) return next();
+    const tooLarge = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
+    const status = tooLarge ? 413 : 400;
+    res.status(status).json({ error: tooLarge ? "A imagem pode ter no máximo 25 MB." : "Não foi possível ler o ficheiro enviado." });
+  });
+};
+
+const statusFor = (error: unknown) => {
+  if (!(error instanceof TRPCError)) return 500;
+  switch (error.code) {
+    case "BAD_REQUEST": return 400;
+    case "UNAUTHORIZED": return 401;
+    case "FORBIDDEN": return 403;
+    case "NOT_FOUND": return 404;
+    case "PAYLOAD_TOO_LARGE": return 413;
+    case "PRECONDITION_FAILED":
+    case "SERVICE_UNAVAILABLE": return 503;
+    default: return 500;
+  }
+};
+
+const upload: RequestHandler = (req, res) => {
+  void (async () => {
+    const user = res.locals.authenticatedUser as User | undefined;
+    if (!user) {
+      res.status(401).json({ error: "Sessão Supabase inválida ou expirada. Entre novamente." });
+      return;
+    }
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: "Selecione uma imagem JPG, PNG ou WebP." });
+      return;
+    }
+    const result = await scanService.uploadFile(user.id, user.openId, {
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+      buffer: file.buffer,
+    });
+    res.status(201).json(result);
+  })().catch(error => {
+    const status = statusFor(error);
+    const message = error instanceof TRPCError ? error.message : "Falha interna ao guardar a imagem.";
+    res.status(status).json({ error: message });
+  });
+};
+
+export function registerScannerUploadRoute(app: Express) {
+  // Authenticate before parsing the multipart body so unauthenticated requests do not
+  // cause image files to be buffered in memory.
+  app.post("/api/scans/upload", requireSupabaseUser, parseMultipartImage, upload);
+}

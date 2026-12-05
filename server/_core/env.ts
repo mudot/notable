@@ -2,6 +2,7 @@
 export const ENV = {
   get databaseUrl() { return process.env.SUPABASE_DATABASE_URL ?? ""; },
   get supabaseUrl() { return process.env.SUPABASE_URL ?? ""; },
+  get supabaseServiceRoleKey() { return process.env.SUPABASE_SERVICE_ROLE_KEY ?? ""; },
   get supabaseJwtSecret() { return process.env.SUPABASE_JWT_SECRET ?? ""; },
   // Preserve the legacy hint when supplied; otherwise roles remain application data.
   get ownerOpenId() { return process.env.OWNER_OPEN_ID ?? ""; },

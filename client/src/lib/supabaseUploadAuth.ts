@@ -14,15 +14,9 @@ export async function getActiveSupabaseAccessToken(client:SupabaseAuthSessionCli
  let session=result.data.session;
  if(session && session.expires_at!==undefined && session.expires_at<=nowSeconds+60){
   result=await client.auth.refreshSession();
-  if(result.error) throw new Error("Sua sessão expirou e não pôde ser renovada. Entre novamente.");
+  if(result.error || !result.data.session?.access_token) throw new Error("Sua sessão expirou e não pôde ser renovada. Entre novamente.");
   session=result.data.session;
  }
  if(!session?.access_token) throw new Error("Sua sessão não está ativa. Entre novamente para enviar a imagem.");
  return session.access_token;
-}
-
-export async function putToSupabaseSignedUpload(url:string, token:string, body:Blob, mimeType:string, fetcher:typeof fetch=fetch) {
- const response=await fetcher(url,{method:"PUT",headers:{Authorization:`Bearer ${token}`,"Content-Type":mimeType},body});
- if(!response.ok) throw new Error(response.status===401?"Sessão do Supabase inválida. Entre novamente e tente o envio.":"O envio falhou. Tente novamente.");
- return response;
 }

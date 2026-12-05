@@ -31,7 +31,7 @@ Os testes E2E criam uma instância PGlite independente por arquivo de teste, apl
 
 ## Autenticação Supabase (e-mail e senha)
 
-Configure no ambiente da aplicação `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_JWT_SECRET`. URL e chave anon são publicadas ao navegador para o cliente Supabase; o JWT secret é exclusivamente do backend e nunca deve ser enviado ao cliente ou versionado. No painel Supabase, habilite o provedor de e-mail/senha e configure a confirmação de e-mail conforme a política desejada. O cliente usa `signInWithPassword`/`signUp`, mantém a sessão via `supabase-js` e envia o access token como Bearer; Express valida assinatura HS256, issuer, audience e expiração antes de sincronizar o UUID `sub` em `users.openId`. Logout é feito pelo cliente Supabase; não há cookie de sessão próprio.
+Configure no ambiente da aplicação `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY`. URL e chave anon são publicadas ao navegador para o cliente Supabase; a service role é exclusivamente do backend e nunca deve ser enviada ao cliente ou versionada. No painel Supabase, habilite o provedor de e-mail/senha e configure a confirmação de e-mail conforme a política desejada. O cliente usa `signInWithPassword`/`signUp` e mantém a sessão via `supabase-js`. O Express envia o access token Bearer para `supabase.auth.getUser(token)`, que valida a identidade junto ao Supabase Auth, incluindo projetos com chaves assimétricas ES256, antes de sincronizar o UUID `sub` em `users.openId`. `SUPABASE_JWT_SECRET` não valida tokens de sessão; é usado apenas no servidor para assinar o ticket de estado da integração OAuth do Google Calendar. Logout é feito pelo cliente Supabase; não há cookie de sessão próprio.
 
 ## Anexos de tarefas — configuração manual necessária
 
@@ -42,7 +42,13 @@ Nenhum projeto Supabase nem bucket foi criado automaticamente. Antes de ativar a
 3. Definir o limite de arquivo do bucket como **10 MiB (10.485.760 bytes)** e permitir somente estes MIME types: `image/jpeg`, `image/png`, `image/webp`, `image/gif` e `application/pdf`.
 4. Configurar no ambiente **do backend** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` e `SUPABASE_STORAGE_BUCKET=notable-task-attachments`. `.env.example` contém apenas exemplos/placeholder. Nunca use a service role no cliente, nunca a inclua em bundle ou commit e nunca a compartilhe. O cliente recebe apenas signed URLs de curta duração.
 
-A autorização é verificada pelo backend Express usando a sessão existente e `userId` do contexto; RLS do Supabase não é a fonte de verdade para autorizar esses acessos. O backend assina upload/download (5 minutos) com a service role, valida os metadados reais do objeto antes de confirmar, e mantém o bucket privado. O cliente envia o arquivo diretamente por `fetch` `PUT` para a signed URL. Sem `SUPABASE_URL`/service role configurados, a API responde “Recurso de anexos não configurado neste ambiente” e o botão de upload fica oculto.
+A autorização de anexos de tarefas é verificada pelo backend Express usando a sessão existente e `userId` do contexto; RLS do Supabase não é a fonte de verdade para autorizar esses acessos. O backend assina operações de upload/download com a service role, valida os metadados reais do objeto antes de confirmar e mantém o bucket privado. Sem `SUPABASE_URL`/service role configurados, a API responde “Recurso de anexos não configurado neste ambiente” e o botão de upload fica oculto.
+
+## Scanner — upload autenticado pelo backend
+
+O upload de digitalizações passa pelo backend Express em `POST /api/scans/upload` usando `multipart/form-data`. Antes de ler o ficheiro, o backend valida o Bearer token com `supabase.auth.getUser(token)`; o `sub` verificado determina o caminho `<sub>/scans/<uuid>`. O servidor valida tamanho, MIME declarado e assinatura real do ficheiro, usa `SUPABASE_SERVICE_ROLE_KEY` para guardar no bucket privado `notable-task-attachments`, cria o registo em `scans` e devolve uma URL de download assinada de curta duração. A chave de serviço nunca chega ao navegador.
+
+Este fluxo evita depender da validação, pelo Supabase Storage, do JWT do utilizador durante o upload (incluindo tokens ES256); o servidor valida a sessão com Supabase Auth e realiza a operação de Storage com a Service Role Key. A política RLS não foi alterada.
 
 Pendências `pending` com mais de 24 horas podem ser limpas manualmente com `pnpm attachments:cleanup`, após configurar Supabase e `SUPABASE_DATABASE_URL` no ambiente apropriado. Não há cron automático.
 
