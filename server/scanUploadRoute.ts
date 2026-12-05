@@ -12,6 +12,12 @@ const receiveImage = multer({
 });
 
 const requireSupabaseUser: RequestHandler = (req, res, next) => {
+  const authorization = req.headers.authorization;
+  // Temporary diagnostic only: never log the token or its contents.
+  console.info("[scanner-upload-auth] Authorization header", {
+    present: typeof authorization === "string" && authorization.length > 0,
+    bearer: typeof authorization === "string" && /^Bearer\s+\S+$/i.test(authorization),
+  });
   if (!ENV.supabaseUrl || !ENV.supabaseAnonKey) {
     res.status(503).json({ error: "Autenticação Supabase não está configurada no servidor." });
     return;

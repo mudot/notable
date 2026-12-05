@@ -23,7 +23,14 @@ class SDKServer {
     });
     const { data, error } = await authClient.auth.getUser(token);
     const verified = data.user;
-    if (error || !verified?.id) throw ForbiddenError("Invalid Supabase access token");
+    if (error || !verified?.id) {
+      // Temporary diagnostic: log only error metadata, never the access token or error body.
+      console.warn("[supabase-auth] getUser rejected access token", {
+        status: error?.status ?? null,
+        errorType: error?.name ?? null,
+      });
+      throw ForbiddenError("Invalid Supabase access token");
+    }
 
     const metadata = verified.user_metadata && typeof verified.user_metadata === "object"
       ? verified.user_metadata as Record<string, unknown>

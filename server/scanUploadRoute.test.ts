@@ -39,6 +39,7 @@ beforeEach(() => {
 
 describe("POST /api/scans/upload", () => {
   it("authenticates before parsing/uploading and scopes the service call to the verified subject", async () => {
+    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0x01])], { type: "image/jpeg" }), "photo.jpg");
     const response = await fetch(`${origin}/api/scans/upload`, {
@@ -55,6 +56,9 @@ describe("POST /api/scans/upload", () => {
     expect(mocks.uploadFile).toHaveBeenCalledWith(32, subject, expect.objectContaining({
       originalName: "photo.jpg", mimeType: "image/jpeg", buffer: expect.any(Buffer),
     }));
+    expect(log).toHaveBeenCalledWith("[scanner-upload-auth] Authorization header", { present: true, bearer: true });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("es256-access-token");
+    log.mockRestore();
   });
 
   it("rejects unauthenticated uploads before invoking storage", async () => {
