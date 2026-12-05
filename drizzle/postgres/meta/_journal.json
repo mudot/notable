@@ -8,6 +8,13 @@
       "when": 1796321910470,
       "tag": "0000_postgres_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796400000000,
+      "tag": "0001_scans",
+      "breakpoints": true
     }
   ]
 }

@@ -122,6 +122,17 @@ export const taskAttachments = pgTable("task_attachments", {
   quotaIdx: index("task_attachments_quota_idx").on(table.userId, table.status),
 }));
 
+export const scans = pgTable("scans", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  storagePath: varchar("storagePath", { length: 512 }).notNull().unique(),
+  name: varchar("name", { length: 255 }).notNull(),
+  mimeType: varchar("mimeType", { length: 127 }).notNull(),
+  sizeBytes: bigint("sizeBytes", { mode: "number" }).notNull(),
+  ocrText: text("ocrText"),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({ ownerCreatedIdx: index("scans_user_created_idx").on(table.userId, table.createdAt) }));
+
 export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates), calendarConnections: many(googleCalendarConnections), calendarEvents: many(taskCalendarEvents), attachments: many(taskAttachments) }));
 export const tasksRelations = relations(tasks, ({ one, many }) => ({ user: one(users, { fields: [tasks.userId], references: [users.id] }), category: one(categories, { fields: [tasks.categoryId], references: [categories.id] }), subtasks: many(subtasks), attachments: many(taskAttachments) }));
 export const categoriesRelations = relations(categories, ({ one, many }) => ({ user: one(users, { fields: [categories.userId], references: [users.id] }), tasks: many(tasks), taskTemplates: many(taskTemplates) }));
@@ -140,3 +151,4 @@ export type TaskTemplate = typeof taskTemplates.$inferSelect;
 export type GoogleCalendarConnection = typeof googleCalendarConnections.$inferSelect;
 export type TaskCalendarEvent = typeof taskCalendarEvents.$inferSelect;
 export type TaskAttachment = typeof taskAttachments.$inferSelect;
+export type Scan = typeof scans.$inferSelect;

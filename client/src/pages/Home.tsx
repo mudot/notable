@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellRing, CalendarDays, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, Command, Columns3, Download, Link2, ListTodo, LogOut, Menu, Moon, MoreHorizontal, Plus, Repeat2, Search, Settings2, Sparkles, Sun, Tag, Trash2, Unlink, X } from "lucide-react";
+import { Activity, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellRing, CalendarDays, ScanLine, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, Command, Columns3, Download, Link2, ListTodo, LogOut, Menu, Moon, MoreHorizontal, Plus, Repeat2, Search, Settings2, Sparkles, Sun, Tag, Trash2, Unlink, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "../_core/hooks/useAuth";
@@ -287,6 +287,7 @@ export default function Home() {
         <button className={view === "priority" ? "nav-item active" : "nav-item"} onClick={() => navTo("priority")}><ArrowDownUp size={17}/> <span>Por prioridade</span></button>
         <button className={view === "kanban" ? "nav-item active" : "nav-item"} onClick={() => navTo("kanban")}><Columns3 size={17}/> <span>Kanban</span></button>
         <button className={view === "calendar" ? "nav-item active" : "nav-item"} onClick={() => navTo("calendar")}><CalendarDays size={17}/> <span>Calendário</span></button>
+        <button className="nav-item" onClick={() => { window.location.assign("/scanner"); }}><ScanLine size={17}/> <span>Scanner</span></button>
       </nav>
       <div className="workspace-label category-label">CATEGORIAS <button aria-label="Gerenciar categorias" onClick={() => navTo("categories")}><Plus size={14}/></button></div>
       <nav className="side-nav categories-nav">{categories.slice(0, 6).map(category => <button key={category.id} className="nav-item" onClick={() => { setCategoryFilter(String(category.id)); navTo("tasks"); }}><span className="category-dot" style={{ backgroundColor: category.color }}/><span>{category.name}</span></button>)}</nav>

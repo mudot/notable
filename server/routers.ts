@@ -12,6 +12,7 @@ import { createGoogleOAuthStateTicket, GOOGLE_OAUTH_STATE_COOKIE, getGoogleCalen
 import { ENV } from "./_core/env";
 import { attachmentService, attachmentsConfigured } from "./taskAttachments";
 import { normalizeRecurrenceRule, nextInstanceRule, nextRecurrenceDate, type TaskRecurrenceRule } from "../shared/taskRecurrence";
+import { scanService } from "./scanService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -119,6 +120,15 @@ export const appRouter = router({
       .mutation(({ ctx, input }) => attachmentService.delete(ctx.user.id, input.attachmentId)),
     cancelUpload: protectedProcedure.input(z.object({ attachmentId: z.string().uuid() }))
       .mutation(({ ctx, input }) => attachmentService.cancelUpload(ctx.user.id, input.attachmentId)),
+  }),
+  scan: router({
+    create: protectedProcedure.input(z.object({ name: z.string().min(1).max(255), mimeType: z.string().max(127), sizeBytes: z.number().int().positive().max(25 * 1024 * 1024) })).mutation(({ ctx, input }) => scanService.create(ctx.user.id, input)),
+    list: protectedProcedure.query(({ ctx }) => scanService.list(ctx.user.id)),
+    confirm: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.confirm(ctx.user.id, input.id)),
+    cancel: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.cancel(ctx.user.id, input.id)),
+    rename: protectedProcedure.input(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(255) })).mutation(({ ctx, input }) => scanService.rename(ctx.user.id, input.id, input.name)),
+    download: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.download(ctx.user.id, input.id)),
+    delete: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.remove(ctx.user.id, input.id)),
   }),
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
