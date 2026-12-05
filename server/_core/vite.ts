@@ -61,13 +61,18 @@ export function serveStatic(app: Express) {
 
   app.use(express.static(distPath));
 
+  // Keep unknown API paths in JSON instead of returning the SPA document.
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Rota de API não encontrada" });
+  });
+
   // the app's not-found page keeps a real 404 status for crawlers
   app.get("/404", (_req, res) => {
     res.status(404).sendFile(path.resolve(distPath, "index.html"));
   });
 
-  // fall through to index.html if the file doesn't exist
-  app.use("*", (_req, res) => {
+  // Only GET requests for frontend routes fall through to the SPA entry point.
+  app.get("*", (_req, res) => {
     res.sendFile(path.resolve(distPath, "index.html"));
   });
 }
