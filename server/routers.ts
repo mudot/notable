@@ -122,7 +122,7 @@ export const appRouter = router({
       .mutation(({ ctx, input }) => attachmentService.cancelUpload(ctx.user.id, input.attachmentId)),
   }),
   scan: router({
-    create: protectedProcedure.input(z.object({ name: z.string().min(1).max(255), mimeType: z.string().max(127), sizeBytes: z.number().int().positive().max(25 * 1024 * 1024) })).mutation(({ ctx, input }) => scanService.create(ctx.user.id, input)),
+    create: protectedProcedure.input(z.object({ name: z.string().min(1).max(255), mimeType: z.string().max(127), sizeBytes: z.number().int().positive().max(25 * 1024 * 1024) })).mutation(({ ctx, input }) => scanService.create(ctx.user.id, input, ctx.user.openId)),
     list: protectedProcedure.query(({ ctx }) => scanService.list(ctx.user.id)),
     confirm: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.confirm(ctx.user.id, input.id)),
     cancel: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.cancel(ctx.user.id, input.id)),

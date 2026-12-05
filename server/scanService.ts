@@ -13,9 +13,10 @@ function storage() {
 }
 async function db() { const value = await getDb(); if (!value) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Banco de dados indisponível." }); return value; }
 export const scanService = {
- async create(userId:number, input:{name:string; mimeType:string; sizeBytes:number}) {
+ async create(userId:number, input:{name:string; mimeType:string; sizeBytes:number}, subject:string) {
+  if (!subject || subject.includes("/") || subject === "." || subject === "..") throw new TRPCError({code:"UNAUTHORIZED",message:"Identidade Supabase inválida para o upload."});
   if (!/^image\/(jpeg|png|webp)$/.test(input.mimeType) || input.sizeBytes < 1 || input.sizeBytes > 25*1024*1024) throw new TRPCError({code:"BAD_REQUEST",message:"Use JPG, PNG ou WebP até 25 MB."});
-  const id=randomUUID(), path=`users/${userId}/scans/${id}`; const store=storage();
+  const id=randomUUID(), path=`${subject}/scans/${id}`; const store=storage();
   const {data,error}=await store.createSignedUploadUrl(path,{upsert:false});
   if(error||!data?.signedUrl) throw new TRPCError({code:"INTERNAL_SERVER_ERROR",message:"Não foi possível preparar o envio."});
   const database=await db(); await database.insert(scans).values({id,userId,storagePath:path,name:input.name.slice(0,255),mimeType:input.mimeType,sizeBytes:input.sizeBytes});
