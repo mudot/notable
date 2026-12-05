@@ -127,6 +127,7 @@ export const appRouter = router({
     confirm: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.confirm(ctx.user.id, input.id)),
     cancel: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.cancel(ctx.user.id, input.id)),
     rename: protectedProcedure.input(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(255) })).mutation(({ ctx, input }) => scanService.rename(ctx.user.id, input.id, input.name)),
+    saveOcrText: protectedProcedure.input(z.object({ id: z.string().uuid(), ocrText: z.string().max(100000) })).mutation(({ ctx, input }) => scanService.saveOcrText(ctx.user.id, input.id, input.ocrText)),
     download: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.download(ctx.user.id, input.id)),
     delete: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.remove(ctx.user.id, input.id)),
   }),
