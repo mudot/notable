@@ -29,6 +29,10 @@ O `.env.example` contém apenas placeholders. No ambiente local, configure `SUPA
 
 Os testes E2E criam uma instância PGlite independente por arquivo de teste, aplicam `drizzle/postgres/0000_postgres_baseline.sql` e não exigem Docker, Supabase ou variáveis de banco reais.
 
+## Autenticação Supabase (e-mail e senha)
+
+Configure no ambiente da aplicação `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_JWT_SECRET`. URL e chave anon são publicadas ao navegador para o cliente Supabase; o JWT secret é exclusivamente do backend e nunca deve ser enviado ao cliente ou versionado. No painel Supabase, habilite o provedor de e-mail/senha e configure a confirmação de e-mail conforme a política desejada. O cliente usa `signInWithPassword`/`signUp`, mantém a sessão via `supabase-js` e envia o access token como Bearer; Express valida assinatura HS256, issuer, audience e expiração antes de sincronizar o UUID `sub` em `users.openId`. Logout é feito pelo cliente Supabase; não há cookie de sessão próprio.
+
 ## Anexos de tarefas — configuração manual necessária
 
 Nenhum projeto Supabase nem bucket foi criado automaticamente. Antes de ativar anexos, o operador deve:

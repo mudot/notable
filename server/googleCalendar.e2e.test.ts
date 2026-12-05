@@ -3,9 +3,7 @@ import express from "express";
 import { createServer, type Server } from "node:http";
 import { and, count, eq } from "drizzle-orm";
 import { users, tasks, googleCalendarConnections, taskCalendarEvents } from "../drizzle/schema";
-import { registerGoogleCalendarOAuthRoutes, GOOGLE_OAUTH_STATE_COOKIE } from "./googleCalendarOAuth";
-import { COOKIE_NAME } from "../shared/const";
-import { sdk } from "./_core/sdk";
+import { createGoogleOAuthStateTicket, registerGoogleCalendarOAuthRoutes, GOOGLE_OAUTH_STATE_COOKIE } from "./googleCalendarOAuth";
 import { encryptGoogleToken, decryptGoogleToken, GOOGLE_CALENDAR_SCOPE } from "./googleCalendar";
 import { disconnectGoogleCalendar, removeTaskFromGoogleCalendar } from "./googleCalendarService";
 import { closeDbForTests } from "./db";
@@ -50,13 +48,16 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
   }
 
   async function oauthCall(path: string, stateCookie = "valid-state", openId = openIdA) {
-    const session = await sdk.createSessionToken(openId);
-    return nativeFetch(`${appOrigin}${path}`, { redirect: "manual", headers: { Cookie: `${GOOGLE_OAUTH_STATE_COOKIE}=${stateCookie}; ${COOKIE_NAME}=${session}` } });
+    const ticket = await createGoogleOAuthStateTicket(stateCookie, openId);
+    return nativeFetch(`${appOrigin}${path}`, { redirect: "manual", headers: { Cookie: `${GOOGLE_OAUTH_STATE_COOKIE}=${ticket}` } });
   }
 
   beforeAll(async () => {
-    for (const key of ["MANUS_JWT_SECRET", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
+    for (const key of ["MANUS_JWT_SECRET", "SUPABASE_JWT_SECRET", "SUPABASE_URL", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
+    // Existing Calendar token-at-rest encryption still derives its key from this legacy-named secret.
     process.env.MANUS_JWT_SECRET = TEST_SECRET;
+    process.env.SUPABASE_JWT_SECRET = TEST_SECRET;
+    process.env.SUPABASE_URL = "https://e2e.supabase.co";
     process.env.GOOGLE_CALENDAR_CLIENT_ID = "e2e-client";
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "e2e-secret";
     process.env.GOOGLE_CALENDAR_REDIRECT_URI = "https://notable.test/api/calendar/google/callback";

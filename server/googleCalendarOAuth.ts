@@ -1,15 +1,27 @@
 import { timingSafeEqual } from "node:crypto";
+import { SignJWT, jwtVerify } from "jose";
 import { eq } from "drizzle-orm";
 import { parse as parseCookieHeader } from "cookie";
 import type { Express, Request, Response } from "express";
 import { googleCalendarConnections } from "../drizzle/schema";
-import { getDb } from "./db";
+import { getDb, getUserByOpenId } from "./db";
 import { ENV } from "./_core/env";
-import { sdk } from "./_core/sdk";
 import { decryptGoogleToken, encryptGoogleToken, exchangeGoogleAuthorizationCode, GOOGLE_CALENDAR_SCOPE } from "./googleCalendar";
 
 export const GOOGLE_OAUTH_STATE_COOKIE = "__Host-notable_gcal_state";
 const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: "lax" as const, path: "/" };
+const GOOGLE_OAUTH_STATE_ISSUER = "notable-google-calendar";
+const GOOGLE_OAUTH_STATE_AUDIENCE = "google-calendar-callback";
+function stateKey() {
+  if (!ENV.supabaseJwtSecret) throw new Error("Supabase JWT secret is not configured");
+  return new TextEncoder().encode(ENV.supabaseJwtSecret);
+}
+export async function createGoogleOAuthStateTicket(state: string, openId: string) {
+  return new SignJWT({ state, sub: openId })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setIssuer(GOOGLE_OAUTH_STATE_ISSUER).setAudience(GOOGLE_OAUTH_STATE_AUDIENCE)
+    .setIssuedAt().setExpirationTime("10m").sign(stateKey());
+}
 export function equalOAuthState(state: string, cookieState: string | undefined) {
   if (!cookieState) return false;
   const left = Buffer.from(state);
@@ -33,11 +45,19 @@ export function registerGoogleCalendarOAuthRoutes(app: Express) {
     if (typeof req.query.error === "string") { clearState(); redirectWithResult(res, "denied"); return; }
     const code = typeof req.query.code === "string" ? req.query.code : "";
     const state = typeof req.query.state === "string" ? req.query.state : "";
-    const cookieState = parseCookieHeader(req.headers.cookie ?? "")[GOOGLE_OAUTH_STATE_COOKIE];
-    if (!code || !equalOAuthState(state, cookieState)) { clearState(); redirectWithResult(res, "error"); return; }
+    const stateTicket = parseCookieHeader(req.headers.cookie ?? "")[GOOGLE_OAUTH_STATE_COOKIE];
+    let identity: { state: string; openId: string } | undefined;
+    try {
+      if (stateTicket) {
+        const { payload } = await jwtVerify(stateTicket, stateKey(), { algorithms: ["HS256"], issuer: GOOGLE_OAUTH_STATE_ISSUER, audience: GOOGLE_OAUTH_STATE_AUDIENCE });
+        if (typeof payload.state === "string" && typeof payload.sub === "string") identity = { state: payload.state, openId: payload.sub };
+      }
+    } catch { /* Invalid, expired, or misconfigured tickets fail closed below. */ }
+    if (!code || !identity || !equalOAuthState(state, identity.state)) { clearState(); redirectWithResult(res, "error"); return; }
     clearState();
     try {
-      const user = await sdk.authenticateRequest(req);
+      const user = await getUserByOpenId(identity.openId);
+      if (!user) throw new Error("OAuth initiator no longer exists");
       const db = await getDb();
       if (!db) throw new Error("database unavailable");
       if (!ENV.googleCalendarClientId || !ENV.googleCalendarClientSecret) throw new Error("Google Calendar OAuth is not configured");

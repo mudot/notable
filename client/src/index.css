@@ -253,3 +253,5 @@
 /* A11y: foco de teclado nítido em ambos os esquemas de cor. */
 :where(button,a,input,select,textarea,[tabindex]:not([tabindex="-1"])):focus-visible{outline:3px solid #5544c7!important;outline-offset:3px!important;box-shadow:0 0 0 2px #fff!important}
 .dark :where(button,a,input,select,textarea,[tabindex]:not([tabindex="-1"])):focus-visible{outline-color:#c2b8ff!important;box-shadow:0 0 0 2px #1c1b22!important}
+
+.login-form{display:grid;gap:12px;margin:18px 0 8px;text-align:left}.login-form label{display:grid;gap:6px;font-size:12px;font-weight:600;color:var(--muted-foreground,#666)}.login-form input{width:100%;padding:11px 12px;border:1px solid var(--border,#ddd);border-radius:9px;background:var(--background,#fff);color:var(--foreground,#222);font:inherit}.login-form .login-button{width:100%;justify-content:center}.auth-mode-toggle{border:0;background:none;color:#685bd2;font:inherit;font-size:12px;cursor:pointer;padding:4px}

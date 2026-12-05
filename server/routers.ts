@@ -1,8 +1,6 @@
 import { and, asc, desc, eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { COOKIE_NAME } from "@shared/const";
-import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
@@ -10,7 +8,7 @@ import { categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
 import { disconnectGoogleCalendar, getCalendarConnectionStatus, listCalendarMappings, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
-import { GOOGLE_OAUTH_STATE_COOKIE, getGoogleCalendarRedirectUri } from "./googleCalendarOAuth";
+import { createGoogleOAuthStateTicket, GOOGLE_OAUTH_STATE_COOKIE, getGoogleCalendarRedirectUri } from "./googleCalendarOAuth";
 import { ENV } from "./_core/env";
 import { attachmentService, attachmentsConfigured } from "./taskAttachments";
 import { normalizeRecurrenceRule, nextInstanceRule, nextRecurrenceDate, type TaskRecurrenceRule } from "../shared/taskRecurrence";
@@ -87,8 +85,10 @@ export const appRouter = router({
       }
       const state = createOAuthState();
       const redirectUri = getGoogleCalendarRedirectUri(ctx.req);
-      ctx.res.cookie(GOOGLE_OAUTH_STATE_COOKIE, state, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 10 * 60_000 });
-      return { url: buildGoogleAuthorizationUrl({ state, redirectUri, clientId: ENV.googleCalendarClientId }) };
+      return createGoogleOAuthStateTicket(state, ctx.user.openId).then(ticket => {
+        ctx.res.cookie(GOOGLE_OAUTH_STATE_COOKIE, ticket, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 10 * 60_000 });
+        return { url: buildGoogleAuthorizationUrl({ state, redirectUri, clientId: ENV.googleCalendarClientId }) };
+      });
     }),
     disconnect: protectedProcedure.mutation(({ ctx }) => disconnectGoogleCalendar(ctx.user.id)),
     syncTask: protectedProcedure.input(z.object({ taskId: z.number().int().positive() })).mutation(({ ctx, input }) => syncTaskToGoogleCalendar(ctx.user.id, input.taskId)),
@@ -122,11 +122,7 @@ export const appRouter = router({
   }),
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
-    logout: publicProcedure.mutation(({ ctx }) => {
-      const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
-      return { success: true } as const;
-    }),
+    logout: publicProcedure.mutation(() => ({ success: true } as const)),
   }),
   task: router({
     list: protectedProcedure.query(async ({ ctx }) => {
