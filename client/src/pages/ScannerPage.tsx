@@ -52,6 +52,7 @@ export default function ScannerPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const finalCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const originalFinalRef = useRef<HTMLCanvasElement | null>(null);
   const imageUrlRef = useRef<string | null>(null);
   const filterRef = useRef<ScanFilter>("original");
@@ -106,6 +107,7 @@ export default function ScannerPage() {
       originalFinalRef.current = cloneScannerCanvas(rectified);
       const filteredCanvas = document.createElement("canvas");
       await renderScannerFilter(originalFinalRef.current, filterRef.current, filteredCanvas);
+      finalCanvasRef.current = filteredCanvas;
       setFinalCanvas(filteredCanvas);
       setFinalized(true);
       await persistFinalCanvas(filteredCanvas);
@@ -153,7 +155,7 @@ export default function ScannerPage() {
 
   useEffect(() => {
     if (!finalized || !finalCanvas || !canvasRef.current) return;
-    void renderScannerFilter(originalFinalRef.current ?? finalCanvas, filterRef.current, canvasRef.current);
+    void renderScannerFilter(originalFinalRef.current ?? finalCanvasRef.current ?? finalCanvas, filterRef.current, canvasRef.current);
   }, [finalized, finalCanvas]);
 
   const load = async (file: File) => {
@@ -166,6 +168,7 @@ export default function ScannerPage() {
     setImageUrl(null);
     setCorners(null);
     originalFinalRef.current = null;
+    finalCanvasRef.current = null;
     setFinalCanvas(null);
     setFinalized(false);
     setCurrentScanId(null);
@@ -184,10 +187,11 @@ export default function ScannerPage() {
   };
 
   const saveAgain = async () => {
-    if (!finalCanvas || busy) return;
+    const processedCanvas = finalCanvasRef.current;
+    if (!processedCanvas || busy) return;
     setBusy(true);
     try {
-      await persistFinalCanvas(finalCanvas);
+      await persistFinalCanvas(processedCanvas);
       toast.success("Digitalização salva.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível salvar a digitalização.");
@@ -203,6 +207,7 @@ export default function ScannerPage() {
     setImageUrl(null);
     setCorners(null);
     originalFinalRef.current = null;
+    finalCanvasRef.current = null;
     setFinalCanvas(null);
     setFinalized(false);
     setCurrentScanId(null);
@@ -212,20 +217,22 @@ export default function ScannerPage() {
   };
 
   const exportPdf = async () => {
-    if (!finalCanvas) return;
+    const processedCanvas = finalCanvasRef.current;
+    if (!processedCanvas) return;
     const { jsPDF } = await import("jspdf");
-    const pdf = new jsPDF({ orientation: finalCanvas.width > finalCanvas.height ? "landscape" : "portrait" });
-    const scale = Math.min(190 / finalCanvas.width, 270 / finalCanvas.height);
-    pdf.addImage(finalCanvas.toDataURL("image/jpeg", 0.92), "JPEG", 10, 10, finalCanvas.width * scale, finalCanvas.height * scale, "", "FAST");
+    const pdf = new jsPDF({ orientation: processedCanvas.width > processedCanvas.height ? "landscape" : "portrait" });
+    const scale = Math.min(190 / processedCanvas.width, 270 / processedCanvas.height);
+    pdf.addImage(processedCanvas.toDataURL("image/jpeg", 0.92), "JPEG", 10, 10, processedCanvas.width * scale, processedCanvas.height * scale, "", "FAST");
     pdf.save("digitalizacao.pdf");
   };
 
   const exportDocx = async () => {
-    if (!finalCanvas) return;
+    const processedCanvas = finalCanvasRef.current;
+    if (!processedCanvas) return;
     const { Document, Packer, Paragraph, ImageRun, AlignmentType } = await import("docx");
-    const data = Uint8Array.from(atob(finalCanvas.toDataURL("image/png").split(",")[1]), character => character.charCodeAt(0));
+    const data = Uint8Array.from(atob(processedCanvas.toDataURL("image/png").split(",")[1]), character => character.charCodeAt(0));
     const children = [
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: "png", data, transformation: { width: 500, height: Math.round(500 * finalCanvas.height / finalCanvas.width) } })] }),
+      new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: "png", data, transformation: { width: 500, height: Math.round(500 * processedCanvas.height / processedCanvas.width) } })] }),
       ...(ocrText.trim() ? [new Paragraph({ text: ocrText })] : []),
     ];
     const doc = new Document({ sections: [{ children }] });
@@ -239,12 +246,13 @@ export default function ScannerPage() {
   };
 
   const runOcr = async () => {
-    if (!finalCanvas) return;
+    const processedCanvas = finalCanvasRef.current;
+    if (!processedCanvas) return;
     setBusy(true);
     try {
       const { createWorker } = await import("tesseract.js");
       const worker = await createWorker("por");
-      const { data } = await worker.recognize(finalCanvas);
+      const { data } = await worker.recognize(processedCanvas);
       await worker.terminate();
       const text = data.text.trim();
       setOcrText(text);
@@ -291,7 +299,7 @@ export default function ScannerPage() {
                   setFilter(value);
                   const base = finalized ? originalFinalRef.current : sourceCanvasRef.current;
                   if (base && canvasRef.current) void renderScannerFilter(base, value, canvasRef.current);
-                  if (finalized && base) { const updated = document.createElement("canvas"); void renderScannerFilter(base, value, updated).then(() => setFinalCanvas(updated)); }
+                  if (finalized && base) { const updated = document.createElement("canvas"); void renderScannerFilter(base, value, updated).then(() => { finalCanvasRef.current = updated; setFinalCanvas(updated); }); }
                 }}>
                   {({ original: "Original", gray: "Cinza", text: "Documento", bw: "P&B adaptativo", contrast: "Contraste/Nitidez" })[value]}
                 </Button>
@@ -303,9 +311,10 @@ export default function ScannerPage() {
               <Button onClick={() => void exportPdf()}><FileText /> PDF</Button>
               <Button onClick={() => void exportDocx()}>DOCX</Button>
               <Button onClick={() => {
-                if (!finalCanvas) return;
+                const processedCanvas = finalCanvasRef.current;
+                if (!processedCanvas) return;
                 const anchor = document.createElement("a");
-                anchor.href = finalCanvas.toDataURL("image/png");
+                anchor.href = processedCanvas.toDataURL("image/png");
                 anchor.download = "digitalizacao.png";
                 anchor.click();
               }}>Imagem</Button>
