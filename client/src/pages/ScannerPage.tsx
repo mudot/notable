@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, FileImage, FileText, MoreHorizontal, ScanLine, Trash2, Pencil, Search } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { type ScanFilter } from "@/lib/scannerFilters";
 import { drawScannerImage, loadLocalScannerImage } from "@/lib/scannerCanvas";
 import ScannerCornerEditor, { imageCorners, type ScannerZoom } from "@/components/ScannerCornerEditor";
+import ScannerFinalAdjuster from "@/components/ScannerFinalAdjuster";
 import { detectScannerCorners, extractScannerPaper, mapEditorCornersToPixels, cloneScannerCanvas, renderScannerFilter, type ScannerCorners } from "@/lib/scannerEngine";
 import { fetchWithSupabaseAuthRetry } from "@/lib/supabaseUploadAuth";
 import { supabase } from "@/lib/supabase";
@@ -53,6 +54,7 @@ export default function ScannerPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const finalCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const filteredFinalRef = useRef<HTMLCanvasElement | null>(null);
   const originalFinalRef = useRef<HTMLCanvasElement | null>(null);
   const imageUrlRef = useRef<string | null>(null);
   const filterRef = useRef<ScanFilter>("original");
@@ -64,13 +66,16 @@ export default function ScannerPage() {
   const [corners, setCorners] = useState<ScannerCorners | null>(null);
   const [filter, setFilter] = useState<ScanFilter>("original");
   const [finalized, setFinalized] = useState(false);
+  const [finalSourceCanvas, setFinalSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const [finalCanvas, setFinalCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [currentScanId, setCurrentScanId] = useState<string | null>(null);
   const [ocrText, setOcrText] = useState("");
   const [scanTitle, setScanTitle] = useState("");
   const [zoom, setZoom] = useState<ScannerZoom>("fit");
+  const [customScale, setCustomScale] = useState(1);
   const utils = trpc.useUtils();
   const list = trpc.scan.list.useQuery();
   const saveOcr = trpc.scan.saveOcrText.useMutation();
@@ -97,6 +102,8 @@ export default function ScannerPage() {
     if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Não foi possível salvar a digitalização final.");
     if (typeof payload.id !== "string") throw new Error("Resposta inválida ao salvar a digitalização final.");
     setCurrentScanId(payload.id);
+    setHasUnsavedChanges(false);
+    if (ocrText.trim()) await saveOcr.mutateAsync({ id: payload.id, ocrText: ocrText.trim() });
     await utils.scan.list.invalidate();
   };
 
@@ -113,11 +120,10 @@ export default function ScannerPage() {
       originalFinalRef.current = cloneScannerCanvas(rectified);
       const filteredCanvas = document.createElement("canvas");
       await renderScannerFilter(originalFinalRef.current, filterRef.current, filteredCanvas);
-      finalCanvasRef.current = filteredCanvas;
-      setFinalCanvas(filteredCanvas);
+      filteredFinalRef.current = filteredCanvas;
+      setFinalSourceCanvas(filteredCanvas);
       setFinalized(true);
-      await persistFinalCanvas(filteredCanvas);
-      toast.success("Digitalização retificada e salva.");
+      toast.success("Recorte aplicado. Ajuste o tamanho na folha A4 e salve quando estiver pronto.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível finalizar a digitalização.");
     } finally {
@@ -126,6 +132,12 @@ export default function ScannerPage() {
     }
   };
   confirmRef.current = finalizeScan;
+
+  const onFinalCanvasChange = useCallback((canvas: HTMLCanvasElement) => {
+    finalCanvasRef.current = canvas;
+    setFinalCanvas(canvas);
+    setHasUnsavedChanges(true);
+  }, []);
 
   useEffect(() => {
     if (!image || finalized) return;
@@ -167,11 +179,6 @@ export default function ScannerPage() {
   }, [image, finalized]);
 
   useEffect(() => {
-    if (!finalized || !finalCanvas || !canvasRef.current) return;
-    void renderScannerFilter(originalFinalRef.current ?? finalCanvasRef.current ?? finalCanvas, filterRef.current, canvasRef.current);
-  }, [finalized, finalCanvas]);
-
-  useEffect(() => {
     if (!image || finalized || !corners || !canvasRef.current || !sourceCanvasRef.current) return;
     void renderScannerFilter(sourceCanvasRef.current, filterRef.current, canvasRef.current);
   }, [image, finalized, Boolean(corners)]);
@@ -187,12 +194,16 @@ export default function ScannerPage() {
     setCorners(null);
     originalFinalRef.current = null;
     finalCanvasRef.current = null;
+    filteredFinalRef.current = null;
+    setFinalSourceCanvas(null);
     setFinalCanvas(null);
+    setHasUnsavedChanges(false);
     setFinalized(false);
     setCurrentScanId(null);
     setOcrText("");
     setScanTitle(file.name.replace(/\.[^/.]+$/, "").trim() || `Scan_${new Date().toISOString().slice(0, 10)}`);
     setZoom("fit");
+    setCustomScale(1);
     try {
       const localImage = await loadLocalScannerImage(file);
       const objectUrl = URL.createObjectURL(file);
@@ -228,12 +239,16 @@ export default function ScannerPage() {
     setCorners(null);
     originalFinalRef.current = null;
     finalCanvasRef.current = null;
+    filteredFinalRef.current = null;
     setFinalCanvas(null);
+    setHasUnsavedChanges(false);
     setFinalized(false);
     setCurrentScanId(null);
     setOcrText("");
     setScanTitle("");
+    setFinalSourceCanvas(null);
     setZoom("fit");
+    setCustomScale(1);
     setFilter("original");
     filterRef.current = "original";
   };
@@ -322,10 +337,13 @@ export default function ScannerPage() {
             <span>Zoom</span>
             <select id="scanner-zoom" value={zoom} onChange={event => setZoom(event.target.value as ScannerZoom)}>
               <option value="fit">Ajustar</option>
-              <option value="25">25%</option>
+              <option value="custom">Personalizado</option>
+              <option value="10">10%</option>
+              <option value="20">20%</option>
               <option value="50">50%</option>
-              <option value="75">75%</option>
+              <option value="70">70%</option>
               <option value="100">100%</option>
+              <option value="120">120%</option>
               <option value="150">150%</option>
             </select>
           </label>}
@@ -335,14 +353,20 @@ export default function ScannerPage() {
                   filterRef.current = value;
                   setFilter(value);
                   const base = finalized ? originalFinalRef.current : sourceCanvasRef.current;
-                  if (base && canvasRef.current) void renderScannerFilter(base, value, canvasRef.current);
-                  if (finalized && base) { const updated = document.createElement("canvas"); void renderScannerFilter(base, value, updated).then(() => { finalCanvasRef.current = updated; setFinalCanvas(updated); }); }
+                  if (finalized && base) {
+                    const updated = document.createElement("canvas");
+                    void renderScannerFilter(base, value, updated).then(() => {
+                      filteredFinalRef.current = updated;
+                      setFinalSourceCanvas(updated);
+                      setHasUnsavedChanges(true);
+                    });
+                  } else if (base && canvasRef.current) void renderScannerFilter(base, value, canvasRef.current);
                 }}>
                   {({ original: "Original", gray: "Cinza", text: "Documento", bw: "P&B adaptativo", contrast: "Contraste/Nitidez" })[value]}
                 </Button>
               ))}
             </div>
-          {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} zoom={zoom} onChange={setCorners} onConfirm={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "100%" }} /></ScannerCornerEditor> : <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />}
+          {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} zoom={zoom} customScale={customScale} onZoomChange={scale => { setCustomScale(scale); setZoom("custom"); }} onChange={setCorners} onConfirm={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "100%" }} /></ScannerCornerEditor> : finalized && finalSourceCanvas ? <ScannerFinalAdjuster source={finalSourceCanvas} onCanvasChange={onFinalCanvasChange} /> : !finalized ? <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} /> : null}
           {finalized ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
               <Button onClick={() => void exportPdf()}><FileText /> PDF</Button>
@@ -356,11 +380,12 @@ export default function ScannerPage() {
                 anchor.click();
               }}>Imagem</Button>
               <Button variant="outline" disabled={busy} onClick={() => void runOcr()}><ScanLine /> OCR</Button>
-              {(!currentScanId || filter !== "original") && <Button variant="outline" disabled={busy} onClick={() => void saveAgain()}>{busy ? "Salvando…" : "Salvar no Scanner"}</Button>}
+              <Button variant="outline" disabled={busy || !finalCanvas || (!hasUnsavedChanges && Boolean(currentScanId))} onClick={() => void saveAgain()}>{busy ? "Salvando…" : currentScanId ? "Salvar alterações" : "Salvar no Scanner"}</Button>
               {currentScanId && <span role="status" style={{ alignSelf: "center" }}>Digitalização salva</span>}
+              <Button variant="outline" disabled={busy} onClick={() => { setFinalized(false); finalCanvasRef.current = null; setFinalCanvas(null); setHasUnsavedChanges(false); setZoom("fit"); }}>Voltar ao recorte</Button>
               <Button variant="outline" disabled={busy} onClick={startNewScan}>Nova digitalização</Button>
             </div>
-          ) : <p style={{ marginTop: 12 }}>Ajuste os cantos e confirme no botão ✓ do editor para retificar, aplicar o filtro e salvar.</p>}
+          ) : <p style={{ marginTop: 12 }}>Ajuste os cantos e confirme no botão ✓ para avançar ao ajuste final A4.</p>}
           {ocrText && <p style={{ whiteSpace: "pre-wrap", marginTop: 12 }}>{ocrText}</p>}
         </>}
       </section>
