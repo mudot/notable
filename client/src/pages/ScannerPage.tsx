@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { CornerPoints } from "scanic";
+import type { CornerEditor, CornerPoints } from "scanic";
 import { Camera, FileImage, FileText, MoreHorizontal, ScanLine, Trash2, Pencil, Search } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { resizedDimensions, type ScanFilter } from "@/lib/scannerFilters";
-import { drawScannerImage, loadLocalScannerImage } from "@/lib/scannerCanvas";
+import { type ScanFilter } from "@/lib/scannerFilters";
+import { drawCanvasWithFilter, drawScannerImage, loadLocalScannerImage } from "@/lib/scannerCanvas";
 import { fetchWithSupabaseAuthRetry } from "@/lib/supabaseUploadAuth";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
@@ -50,9 +50,16 @@ function ScanCard({ scan, onRefresh }: { scan: SavedScan; onRefresh: () => void 
 export default function ScannerPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const editorContainerRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<CornerEditor | null>(null);
+  const filterRef = useRef<ScanFilter>("original");
+  const confirmRef = useRef<(corners: CornerPoints) => Promise<void>>(async () => undefined);
+  const confirmingRef = useRef(false);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [filter, setFilter] = useState<ScanFilter>("original");
+  const [finalized, setFinalized] = useState(false);
+  const [finalCanvas, setFinalCanvas] = useState<HTMLCanvasElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [currentScanId, setCurrentScanId] = useState<string | null>(null);
@@ -62,35 +69,67 @@ export default function ScannerPage() {
   const saveOcr = trpc.scan.saveOcrText.useMutation();
   const refresh = () => void utils.scan.list.invalidate();
 
-  const resize = async (file: File) => {
-    const bitmap = await createImageBitmap(file);
-    const size = resizedDimensions(bitmap.width, bitmap.height);
-    const canvas = document.createElement("canvas");
-    canvas.width = size.width;
-    canvas.height = size.height;
-    const context = canvas.getContext("2d");
-    if (!context) {
-      bitmap.close();
-      throw new Error("Não foi possível preparar a imagem para envio.");
-    }
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
-    return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Imagem inválida")), "image/jpeg", 0.88);
+  const persistFinalCanvas = async (canvas: HTMLCanvasElement) => {
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(result => result ? resolve(result) : reject(new Error("Não foi possível preparar a imagem final.")), "image/jpeg", 0.92);
     });
+    const form = new FormData();
+    form.append("file", blob, "digitalizacao-retificada.jpg");
+    const response = await fetchWithSupabaseAuthRetry(supabase, "/api/scans/upload", { method: "POST", body: form });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Não foi possível salvar a digitalização final.");
+    if (typeof payload.id !== "string") throw new Error("Resposta inválida ao salvar a digitalização final.");
+    setCurrentScanId(payload.id);
+    await utils.scan.list.invalidate();
   };
 
+  const finalizeScan = async (corners: CornerPoints) => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
+    setBusy(true);
+    try {
+      const source = sourceCanvasRef.current;
+      if (!source) throw new Error("A imagem original do Scanner não está disponível.");
+      const { extractDocument } = await import("scanic");
+      const result = await extractDocument(source, corners, { output: "canvas" });
+      if (!result.success || !(result.output instanceof HTMLCanvasElement)) {
+        throw new Error("Não foi possível corrigir a perspectiva. Ajuste os pontos e tente novamente.");
+      }
+
+      const filteredCanvas = document.createElement("canvas");
+      drawCanvasWithFilter(result.output, filterRef.current, filteredCanvas);
+      setFinalCanvas(filteredCanvas);
+      setFinalized(true);
+      await persistFinalCanvas(filteredCanvas);
+      toast.success("Digitalização retificada e salva.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível finalizar a digitalização.");
+    } finally {
+      confirmingRef.current = false;
+      setBusy(false);
+    }
+  };
+  confirmRef.current = finalizeScan;
+
   useEffect(() => {
-    if (!image) return;
-    const canvas = canvasRef.current;
+    if (!image || finalized) return;
+    const previewCanvas = canvasRef.current;
     const container = editorContainerRef.current;
-    if (!canvas || !container) return;
+    if (!previewCanvas || !container) return;
 
     let cancelled = false;
-    let editor: { destroy: () => void } | undefined;
+    let editor: CornerEditor | null = null;
+    const sourceCanvas = document.createElement("canvas");
+    sourceCanvasRef.current = sourceCanvas;
+
     try {
-      const dimensions = drawScannerImage(image, "original", canvas);
-      console.debug("[scanner-editor] imagem desenhada no canvas", dimensions);
+      const dimensions = drawScannerImage(image, "original", sourceCanvas);
+      drawCanvasWithFilter(sourceCanvas, filterRef.current, previewCanvas);
+      console.debug("[scanner-editor] imagem original e canvas", {
+        ...dimensions,
+        previewWidth: previewCanvas.width,
+        previewHeight: previewCanvas.height,
+      });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível mostrar a imagem.");
       return;
@@ -100,17 +139,19 @@ export default function ScannerPage() {
       const { scanDocument, createCornerEditor } = await import("scanic");
       let corners: CornerPoints | undefined;
       try {
-        corners = (await scanDocument(canvas, { output: "canvas", maxProcessingDimension: 2000 })).corners ?? undefined;
+        corners = (await scanDocument(sourceCanvas, { output: "canvas", maxProcessingDimension: 2000 })).corners ?? undefined;
       } catch {
         // A detecção automática é opcional; o editor manual continua disponível.
       }
       if (cancelled) return;
       editor = createCornerEditor({
         container,
-        image: canvas,
+        image: previewCanvas,
         ...(corners ? { corners } : {}),
         handleHitArea: 48,
+        onConfirm: adjustedCorners => { void confirmRef.current(adjustedCorners); },
       });
+      editorRef.current = editor;
     })().catch(() => {
       if (!cancelled) toast.error("A imagem foi carregada, mas não foi possível iniciar o ajuste de cantos.");
     });
@@ -118,30 +159,29 @@ export default function ScannerPage() {
     return () => {
       cancelled = true;
       editor?.destroy();
+      if (editorRef.current === editor) editorRef.current = null;
       container.replaceChildren();
+      if (sourceCanvasRef.current === sourceCanvas) sourceCanvasRef.current = null;
     };
-  }, [image]);
+  }, [image, finalized]);
+
+  useEffect(() => {
+    if (!finalized || !finalCanvas || !canvasRef.current) return;
+    drawCanvasWithFilter(finalCanvas, "original", canvasRef.current);
+  }, [finalized, finalCanvas]);
 
   const load = async (file: File) => {
     setBusy(true);
+    filterRef.current = "original";
     setFilter("original");
     setImage(null);
+    setFinalCanvas(null);
+    setFinalized(false);
     setCurrentScanId(null);
     setOcrText("");
     try {
-      // Show the selected local file first; the editor does not depend on Storage or CORS.
       const localImage = await loadLocalScannerImage(file);
       setImage(localImage);
-
-      const blob = await resize(file);
-      const form = new FormData();
-      form.append("file", blob, file.name);
-      const response = await fetchWithSupabaseAuthRetry(supabase, "/api/scans/upload", { method: "POST", body: form });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Não foi possível enviar a imagem.");
-      if (typeof payload.id !== "string") throw new Error("Resposta inválida ao guardar a imagem.");
-      setCurrentScanId(payload.id);
-      await utils.scan.list.invalidate();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Falha ao carregar imagem.");
     } finally {
@@ -149,23 +189,44 @@ export default function ScannerPage() {
     }
   };
 
+  const saveAgain = async () => {
+    if (!finalCanvas || currentScanId || busy) return;
+    setBusy(true);
+    try {
+      await persistFinalCanvas(finalCanvas);
+      toast.success("Digitalização salva.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível salvar a digitalização.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startNewScan = () => {
+    setImage(null);
+    setFinalCanvas(null);
+    setFinalized(false);
+    setCurrentScanId(null);
+    setOcrText("");
+    setFilter("original");
+    filterRef.current = "original";
+  };
+
   const exportPdf = async () => {
-    if (!canvasRef.current) return;
+    if (!finalCanvas) return;
     const { jsPDF } = await import("jspdf");
-    const canvas = canvasRef.current;
-    const pdf = new jsPDF({ orientation: canvas.width > canvas.height ? "landscape" : "portrait" });
-    const scale = Math.min(190 / canvas.width, 270 / canvas.height);
-    pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 10, 10, canvas.width * scale, canvas.height * scale, "", "FAST");
+    const pdf = new jsPDF({ orientation: finalCanvas.width > finalCanvas.height ? "landscape" : "portrait" });
+    const scale = Math.min(190 / finalCanvas.width, 270 / finalCanvas.height);
+    pdf.addImage(finalCanvas.toDataURL("image/jpeg", 0.92), "JPEG", 10, 10, finalCanvas.width * scale, finalCanvas.height * scale, "", "FAST");
     pdf.save("digitalizacao.pdf");
   };
 
   const exportDocx = async () => {
-    if (!canvasRef.current) return;
+    if (!finalCanvas) return;
     const { Document, Packer, Paragraph, ImageRun, AlignmentType } = await import("docx");
-    const canvas = canvasRef.current;
-    const data = Uint8Array.from(atob(canvas.toDataURL("image/png").split(",")[1]), character => character.charCodeAt(0));
+    const data = Uint8Array.from(atob(finalCanvas.toDataURL("image/png").split(",")[1]), character => character.charCodeAt(0));
     const children = [
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: "png", data, transformation: { width: 500, height: Math.round(500 * canvas.height / canvas.width) } })] }),
+      new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: "png", data, transformation: { width: 500, height: Math.round(500 * finalCanvas.height / finalCanvas.width) } })] }),
       ...(ocrText.trim() ? [new Paragraph({ text: ocrText })] : []),
     ];
     const doc = new Document({ sections: [{ children }] });
@@ -179,12 +240,12 @@ export default function ScannerPage() {
   };
 
   const runOcr = async () => {
-    if (!canvasRef.current) return;
+    if (!finalCanvas) return;
     setBusy(true);
     try {
       const { createWorker } = await import("tesseract.js");
       const worker = await createWorker("por");
-      const { data } = await worker.recognize(canvasRef.current);
+      const { data } = await worker.recognize(finalCanvas);
       await worker.terminate();
       const text = data.text.trim();
       setOcrText(text);
@@ -224,30 +285,38 @@ export default function ScannerPage() {
       <section className="settings-card">
         <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}><FileImage /> Escolher imagem</Button>
         {image && <>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
-            {(["original", "gray", "bw", "contrast"] as ScanFilter[]).map(value => (
-              <Button key={value} variant={filter === value ? "default" : "outline"} onClick={() => {
-                setFilter(value);
-                if (canvasRef.current) drawScannerImage(image, value, canvasRef.current);
-              }}>
-                {({ original: "Original", gray: "Cinza", bw: "P&B", contrast: "Contraste/Nitidez" })[value]}
-              </Button>
-            ))}
-          </div>
-          <div ref={editorContainerRef} style={{ maxWidth: 800 }} />
-          <canvas ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-            <Button onClick={() => void exportPdf()}><FileText /> PDF</Button>
-            <Button onClick={() => void exportDocx()}>DOCX</Button>
-            <Button onClick={() => {
-              if (!canvasRef.current) return;
-              const anchor = document.createElement("a");
-              anchor.href = canvasRef.current.toDataURL("image/png");
-              anchor.download = "digitalizacao.png";
-              anchor.click();
-            }}>Imagem</Button>
-            <Button variant="outline" disabled={busy} onClick={() => void runOcr()}><ScanLine /> OCR</Button>
-          </div>
+          {!finalized && <>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
+              {(["original", "gray", "bw", "contrast"] as ScanFilter[]).map(value => (
+                <Button key={value} disabled={busy} variant={filter === value ? "default" : "outline"} onClick={() => {
+                  filterRef.current = value;
+                  setFilter(value);
+                  if (sourceCanvasRef.current && canvasRef.current) drawCanvasWithFilter(sourceCanvasRef.current, value, canvasRef.current);
+                }}>
+                  {({ original: "Original", gray: "Cinza", bw: "P&B", contrast: "Contraste/Nitidez" })[value]}
+                </Button>
+              ))}
+            </div>
+            <div ref={editorContainerRef} style={{ maxWidth: 800 }} />
+          </>}
+          <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />
+          {finalized ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+              <Button onClick={() => void exportPdf()}><FileText /> PDF</Button>
+              <Button onClick={() => void exportDocx()}>DOCX</Button>
+              <Button onClick={() => {
+                if (!finalCanvas) return;
+                const anchor = document.createElement("a");
+                anchor.href = finalCanvas.toDataURL("image/png");
+                anchor.download = "digitalizacao.png";
+                anchor.click();
+              }}>Imagem</Button>
+              <Button variant="outline" disabled={busy} onClick={() => void runOcr()}><ScanLine /> OCR</Button>
+              {!currentScanId && <Button variant="outline" disabled={busy} onClick={() => void saveAgain()}>{busy ? "Salvando…" : "Salvar no Scanner"}</Button>}
+              {currentScanId && <span role="status" style={{ alignSelf: "center" }}>Digitalização salva</span>}
+              <Button variant="outline" disabled={busy} onClick={startNewScan}>Nova digitalização</Button>
+            </div>
+          ) : <p style={{ marginTop: 12 }}>Ajuste os cantos e confirme no botão ✓ do editor para retificar, aplicar o filtro e salvar.</p>}
           {ocrText && <p style={{ whiteSpace: "pre-wrap", marginTop: 12 }}>{ocrText}</p>}
         </>}
       </section>

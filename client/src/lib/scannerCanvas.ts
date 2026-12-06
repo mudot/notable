@@ -60,3 +60,22 @@ export function drawScannerImage(
     canvasHeight: canvas.height,
   };
 }
+
+export function drawCanvasWithFilter(
+  source: HTMLCanvasElement,
+  filter: ScanFilter,
+  target: HTMLCanvasElement,
+): void {
+  if (!source.width || !source.height) {
+    throw new Error("A imagem retificada não possui dimensões válidas.");
+  }
+
+  const context = target.getContext("2d");
+  if (!context) throw new Error("Não foi possível inicializar o canvas final do Scanner.");
+
+  target.width = source.width;
+  target.height = source.height;
+  context.filter = canvasFilter(filter);
+  context.drawImage(source, 0, 0, target.width, target.height);
+  context.filter = "none";
+}

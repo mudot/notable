@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { drawScannerImage, loadLocalScannerImage } from "../client/src/lib/scannerCanvas";
+import { drawCanvasWithFilter, drawScannerImage, loadLocalScannerImage } from "../client/src/lib/scannerCanvas";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -60,5 +60,26 @@ describe("Scanner local image rendering", () => {
     expect(image.naturalWidth).toBe(640);
     expect(image.naturalHeight).toBe(480);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:scanner-preview");
+  });
+
+  it("applies the selected filter to a warped canvas without changing its dimensions", () => {
+    const filters: string[] = [];
+    const context = {
+      drawImage: vi.fn(),
+      set filter(value: string) { filters.push(value); },
+    };
+    const source = { width: 1200, height: 800 } as HTMLCanvasElement;
+    const target = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => context),
+    } as unknown as HTMLCanvasElement;
+
+    drawCanvasWithFilter(source, "bw", target);
+
+    expect(target.width).toBe(1200);
+    expect(target.height).toBe(800);
+    expect(context.drawImage).toHaveBeenCalledWith(source, 0, 0, 1200, 800);
+    expect(filters).toEqual(["grayscale(1) contrast(2)", "none"]);
   });
 });
