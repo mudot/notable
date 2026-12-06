@@ -22,6 +22,13 @@
       "when": 1796500000000,
       "tag": "0002_google_calendar_bidirectional",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796591413700,
+      "tag": "0003_teams_foundation",
+      "breakpoints": true
     }
   ]
 }

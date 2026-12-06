@@ -13,6 +13,7 @@ import { ENV } from "./_core/env";
 import { attachmentService, attachmentsConfigured } from "./taskAttachments";
 import { normalizeRecurrenceRule, nextInstanceRule, nextRecurrenceDate, type TaskRecurrenceRule } from "../shared/taskRecurrence";
 import { scanService } from "./scanService";
+import { createTeam, inviteTeamMember, listTeamMembers, listTeams, removeTeamMember } from "./teamService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -132,6 +133,17 @@ export const appRouter = router({
     saveOcrText: protectedProcedure.input(z.object({ id: z.string().uuid(), ocrText: z.string().max(100000) })).mutation(({ ctx, input }) => scanService.saveOcrText(ctx.user.id, input.id, input.ocrText)),
     download: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.download(ctx.user.id, input.id)),
     delete: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => scanService.remove(ctx.user.id, input.id)),
+  }),
+  team: router({
+    create: protectedProcedure.input(z.object({ name: z.string().trim().min(1, "Informe um nome para o grupo.").max(120) }))
+      .mutation(({ ctx, input }) => createTeam(ctx.user.id, input.name)),
+    list: protectedProcedure.query(({ ctx }) => listTeams(ctx.user.id)),
+    invite: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), email: z.string().trim().email().max(320) }))
+      .mutation(({ ctx, input }) => inviteTeamMember(ctx.user.id, input.teamId, input.email)),
+    members: protectedProcedure.input(z.object({ teamId: z.number().int().positive() }))
+      .query(({ ctx, input }) => listTeamMembers(ctx.user.id, input.teamId)),
+    removeMember: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), userId: z.number().int().positive().optional() }))
+      .mutation(({ ctx, input }) => removeTeamMember(ctx.user.id, input.teamId, input.userId)),
   }),
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),

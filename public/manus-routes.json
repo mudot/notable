@@ -1,1 +1,1 @@
-{"routes":[{"path":"/","title":"Notable Tasks"},{"path":"/scanner","title":"Scanner"}]}
+{"routes":[{"path":"/","title":"Notable Tasks"},{"path":"/scanner","title":"Scanner"},{"path":"/groups","title":"Grupos"},{"path":"/groups/:id","title":"Grupo"}]}

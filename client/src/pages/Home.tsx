@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { Activity, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellRing, CalendarDays, ScanLine, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, Command, Columns3, Download, Link2, ListTodo, LogOut, Menu, Moon, MoreHorizontal, Plus, RefreshCw, Repeat2, Search, Settings2, Sparkles, Sun, Tag, Trash2, Unlink, X } from "lucide-react";
+import { Activity, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellRing, CalendarDays, ScanLine, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, Command, Columns3, Download, Link2, ListTodo, LogOut, Menu, Moon, MoreHorizontal, Plus, RefreshCw, Repeat2, Search, Settings2, Sparkles, Sun, Tag, Trash2, Unlink, UsersRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "../_core/hooks/useAuth";
@@ -18,6 +18,7 @@ type Task = Outputs["task"]["list"][number];
 type Category = Outputs["category"]["list"][number];
 type View = "today" | "tasks" | "categories" | "settings" | "overdue" | "week" | "priority" | "kanban" | "calendar" | "scanner";
 const ScannerPage = lazy(() => import("@/pages/ScannerPage"));
+const GroupsPage = lazy(() => import("@/pages/GroupsPage"));
 const routeViews: View[] = ["today", "tasks", "categories", "settings", "overdue", "week", "priority", "kanban", "calendar", "scanner"];
 function getRouteView(): View {
   if (window.location.pathname === "/scanner") return "scanner";
@@ -46,6 +47,8 @@ const weekRange = (date = new Date()) => { const start = startOfWeek(date); cons
 
 export default function Home() {
   const [location, setLocation] = useLocation();
+  const groupMatch = location.match(/^\/groups\/(\d+)$/);
+  const isGroupsRoute = location === "/groups" || Boolean(groupMatch);
   const auth = useAuth();
   const { theme, toggleTheme } = useTheme();
   const utils = trpc.useUtils();
@@ -305,6 +308,7 @@ export default function Home() {
         <button className={view === "kanban" ? "nav-item active" : "nav-item"} onClick={() => navTo("kanban")}><Columns3 size={17}/> <span>Kanban</span></button>
         <button className={view === "calendar" ? "nav-item active" : "nav-item"} onClick={() => navTo("calendar")}><CalendarDays size={17}/> <span>Calendário</span></button>
         <button className={view === "scanner" ? "nav-item active" : "nav-item"} onClick={() => navTo("scanner")}><ScanLine size={17}/> <span>Scanner</span></button>
+        <button className={isGroupsRoute ? "nav-item active" : "nav-item"} onClick={() => setLocation("/groups")}><UsersRound size={17}/> <span>Grupos</span></button>
       </nav>
       <div className="workspace-label category-label">CATEGORIAS <button aria-label="Gerenciar categorias" onClick={() => navTo("categories")}><Plus size={14}/></button></div>
       <nav className="side-nav categories-nav">{categories.slice(0, 6).map(category => <button key={category.id} className="nav-item" onClick={() => { setCategoryFilter(String(category.id)); navTo("tasks"); }}><span className="category-dot" style={{ backgroundColor: category.color }}/><span>{category.name}</span></button>)}</nav>
@@ -317,10 +321,11 @@ export default function Home() {
     {mobileNav && <button className="mobile-scrim" aria-label="Fechar menu" onClick={() => setMobileNav(false)}/>}
     <main className="main-panel">
       <header className="topbar"><button className="icon-button mobile-menu" aria-label="Abrir menu" onClick={() => setMobileNav(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Meu espaço</span><span className="crumb-slash">/</span><b>{title}</b></div><div className="topbar-actions">{view !== "scanner" && <label className="search-box"><Search size={16}/><input placeholder="Buscar tarefas" value={query} onChange={event => setQuery(event.target.value)}/><kbd><Command size={11}/> K</kbd></label>}<button className="icon-button assistant-top" aria-label="Abrir assistente de IA" title="Assistente de IA" onClick={() => setAssistantOpen(true)}><Sparkles size={17}/></button><button className="icon-button theme-switch" aria-label={`Ativar tema ${theme === "light" ? "escuro" : "claro"}`} title={`Ativar tema ${theme === "light" ? "escuro" : "claro"}`} aria-pressed={theme === "dark"} onClick={toggleTheme}>{theme === "light" ? <Moon size={17}/> : <Sun size={17}/>}</button><button className="icon-button notification-top" aria-label="Notificações" onClick={requestNotifications}>{notificationEnabled ? <BellRing size={17}/> : <Bell size={17}/>}</button><div className="avatar top-avatar">{(auth.user?.name || auth.user?.email || "R").slice(0,1).toUpperCase()}</div></div></header>
-      <div className="content-wrap">
-        {view !== "scanner" && <div className="page-heading"><div><div className="eyebrow">{view === "today" ? new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }).toUpperCase() : view === "categories" ? "CADA COISA NO SEU LUGAR" : view === "settings" ? "DO JEITO QUE FUNCIONA PRA VOCÊ" : "ORGANIZE NO SEU RITMO"}</div><h1>{view === "today" ? <>{getGreeting()}, {auth.user?.name?.split(" ")[0] || "Ricardo"}<span className="heading-period">.</span></> : title}</h1><p className="page-subtitle">{view === "today" ? "Um passo de cada vez. Veja o que merece sua atenção." : view === "categories" ? "Agrupe suas tarefas por assunto e dê cor à rotina." : view === "settings" ? "Pequenos ajustes para deixar seu espaço com a sua cara." : view === "calendar" ? "Seus compromissos distribuídos ao longo do mês." : view === "kanban" ? "Mova cada tarefa entre as etapas do seu fluxo." : "Um panorama organizado do que está na sua lista."}</p></div><button className="button-primary heading-add" onClick={() => setEditing(null)}><Plus size={17}/> Nova tarefa</button></div>}
-        {view === "scanner" && <Suspense fallback={<div className="loading-screen">Abrindo Scanner…</div>}><ScannerPage /></Suspense>}
-        {view === "today" && <>
+      <div className={`content-wrap ${isGroupsRoute ? "groups-route" : ""}`}>
+        {isGroupsRoute ? <Suspense fallback={<div className="loading-screen">Abrindo Grupos…</div>}><GroupsPage teamId={groupMatch ? Number(groupMatch[1]) : null} onOpenTeam={id => setLocation(`/groups/${id}`)} onBack={() => setLocation("/groups")} /></Suspense> : null}
+        {!isGroupsRoute && view !== "scanner" && <div className="page-heading"><div><div className="eyebrow">{view === "today" ? new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }).toUpperCase() : view === "categories" ? "CADA COISA NO SEU LUGAR" : view === "settings" ? "DO JEITO QUE FUNCIONA PRA VOCÊ" : "ORGANIZE NO SEU RITMO"}</div><h1>{view === "today" ? <>{getGreeting()}, {auth.user?.name?.split(" ")[0] || "Ricardo"}<span className="heading-period">.</span></> : title}</h1><p className="page-subtitle">{view === "today" ? "Um passo de cada vez. Veja o que merece sua atenção." : view === "categories" ? "Agrupe suas tarefas por assunto e dê cor à rotina." : view === "settings" ? "Pequenos ajustes para deixar seu espaço com a sua cara." : view === "calendar" ? "Seus compromissos distribuídos ao longo do mês." : view === "kanban" ? "Mova cada tarefa entre as etapas do seu fluxo." : "Um panorama organizado do que está na sua lista."}</p></div><button className="button-primary heading-add" onClick={() => setEditing(null)}><Plus size={17}/> Nova tarefa</button></div>}
+        {!isGroupsRoute && view === "scanner" && <Suspense fallback={<div className="loading-screen">Abrindo Scanner…</div>}><ScannerPage /></Suspense>}
+        {!isGroupsRoute && view === "today" && <>
           <section className="summary-strip"><div className="summary-main"><div className="summary-icon purple-icon"><Sun size={17}/></div><div><span>RESUMO DO DIA</span><strong>{todayTasks.length === 0 ? "Tudo em dia" : `${todayTasks.length} ${todayTasks.length === 1 ? "tarefa" : "tarefas"} para hoje`}</strong><small>{doneToday > 0 ? `${doneToday} concluída${doneToday > 1 ? "s" : ""} hoje — muito bem.` : "Organize uma coisa por vez, sem pressa."}</small></div></div><div className="summary-divider"/><div className="summary-metric"><span className="metric-number">{overdueTasks.length.toString().padStart(2, "0")}</span><span className="metric-label">Atrasadas</span></div><div className="summary-divider metric-divider"/><div className="summary-metric"><span className="metric-number">{highPriorityTasks.length.toString().padStart(2, "0")}</span><span className="metric-label">Alta prioridade</span></div><div className="summary-flower">✳</div></section>
           <section className="suggestion-card"><div className="suggestion-spark"><Sparkles size={17}/></div><div><b>{overdueTasks.length ? "Vamos com calma" : dueNext24.length ? "Um olhar para as próximas horas" : nextFocus ? "Seu próximo passo" : "Dia mais leve"}</b><p>{suggestion}</p></div><button className="suggestion-action" onClick={() => { navTo("tasks"); setPriorityFilter("all"); setCategoryFilter("all"); setFilterGroup("Tudo"); setSortMode("priority"); setBatchAdded(0); }}>Ver plano <ArrowUpRight size={15}/></button></section>
           <div className="insights-heading"><span><Sparkles size={14}/> Insights do seu dia</span><small>Atualizados com sua lista</small></div>

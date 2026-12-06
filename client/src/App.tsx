@@ -15,6 +15,8 @@ function Router() {
     {import.meta.env.DEV && <Route path="/__dev/calendar-visual" component={CalendarVisualFixture} />}
     {import.meta.env.DEV && <Route path="/__dev/attachments-visual" component={AttachmentsVisualFixture} />}
     {import.meta.env.DEV && <Route path="/__dev/recurrence-visual" component={RecurrenceVisualFixture} />}
+    <Route path="/groups">{() => <Suspense fallback={<div className="loading-screen">Abrindo Grupos…</div>}><Home /></Suspense>}</Route>
+    <Route path="/groups/:id">{() => <Suspense fallback={<div className="loading-screen">Abrindo Grupo…</div>}><Home /></Suspense>}</Route>
     <Route path="/scanner">{() => <Suspense fallback={<div className="loading-screen">Abrindo Scanner…</div>}><Home /></Suspense>}</Route>
     <Route path="/">{() => <Suspense fallback={<div className="loading-screen">Carregando seu espaço…</div>}><Home /></Suspense>}</Route>
     <Route path="/404" component={NotFound} />
