@@ -11,6 +11,7 @@ import {
   users,
 } from "../drizzle/schema";
 import { getDb } from "./db";
+import { recordTeamEvent } from "./teamActivityService";
 
 type TeamCommunicationDatabase = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type QueryDatabase = Pick<TeamCommunicationDatabase, "select">;
@@ -127,13 +128,11 @@ export async function postTeamMessage(userId: number, teamId: number, rawContent
   const content = rawContent.trim();
   if (!content) throw new TRPCError({ code: "BAD_REQUEST", message: "Escreva uma mensagem antes de publicar." });
 
-  const [created] = await db.insert(teamFeed).values({
-    teamId,
-    authorId: userId,
-    content,
-    type: "message",
-  }).returning({ id: teamFeed.id });
-  return { id: created.id };
+  return db.transaction(async tx => {
+    const [created] = await tx.insert(teamFeed).values({ teamId, authorId: userId, content, type: "message" }).returning({ id: teamFeed.id });
+    await recordTeamEvent(tx, { teamId, actorId: userId, action: "message_posted", details: { feedId: created.id, content: content.slice(0, 180) }, notification: { title: "Novo recado no grupo", message: content.slice(0, 240), type: "new_message", link: `/groups/${teamId}` } });
+    return { id: created.id };
+  });
 }
 
 export async function listTeamPolls(userId: number, teamId: number) {
@@ -178,6 +177,7 @@ export async function createTeamPoll(userId: number, input: { teamId: number; qu
       type: "poll",
       pollId: poll.id,
     });
+    await recordTeamEvent(tx, { teamId: input.teamId, actorId: userId, action: "poll_created", details: { pollId: poll.id, question }, notification: { title: "Nova enquete no grupo", message: question, type: "new_poll", link: `/groups/${input.teamId}` } });
     return { id: poll.id };
   });
 }

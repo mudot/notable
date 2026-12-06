@@ -54,14 +54,14 @@ export function remainingQuotaBytes(usedBytes: number) {
   return Math.max(0, MAX_ACCOUNT_ATTACHMENT_BYTES - usedBytes);
 }
 
-function configuredStorage(): Storage | null {
+export function getAttachmentStorage(): Storage | null {
   const url = process.env.SUPABASE_URL?.trim();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !serviceRoleKey) return null;
   return createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-function bucketName() {
+export function getAttachmentBucketName() {
   return process.env.SUPABASE_STORAGE_BUCKET?.trim() || "notable-task-attachments";
 }
 
@@ -93,7 +93,7 @@ async function getOwnedAttachment(db: AttachmentDb, userId: number, attachmentId
 }
 
 async function removeObject(storage: Storage, storagePath: string) {
-  const { error } = await storage.storage.from(bucketName()).remove([storagePath]);
+  const { error } = await storage.storage.from(getAttachmentBucketName()).remove([storagePath]);
   if (error) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível remover o arquivo do armazenamento. Tente novamente." });
 }
 
@@ -105,7 +105,7 @@ export function createTaskAttachmentService(overrides?: AttachmentDependencies) 
   if (process.env.NODE_ENV === "production" && overrides) {
     throw new Error("Overrides de dependência não são permitidos em produção");
   }
-  const deps: AttachmentDependencies = overrides ?? { getDb, getStorage: configuredStorage };
+  const deps: AttachmentDependencies = overrides ?? { getDb, getStorage: getAttachmentStorage };
   const makeId = deps.makeId ?? randomUUID;
 
   return {
@@ -149,7 +149,7 @@ export function createTaskAttachmentService(overrides?: AttachmentDependencies) 
         throw error;
       }
 
-      const { data, error } = await storage.storage.from(bucketName())
+      const { data, error } = await storage.storage.from(getAttachmentBucketName())
         .createSignedUploadUrl(storagePath, { upsert: false });
       if (error || !data?.signedUrl) {
         await deleteAttachmentRecord(db, id, userId);
@@ -168,7 +168,7 @@ export function createTaskAttachmentService(overrides?: AttachmentDependencies) 
       const pieces = attachment.storagePath.split("/");
       const objectName = pieces.pop() ?? "";
       const folder = pieces.join("/");
-      const { data, error } = await storage.storage.from(bucketName()).list(folder, { search: objectName, limit: 20 });
+      const { data, error } = await storage.storage.from(getAttachmentBucketName()).list(folder, { search: objectName, limit: 20 });
       const object = !error ? data?.find(item => item.name === objectName) : undefined;
       const actualSize = Number(object?.metadata?.size ?? object?.metadata?.contentLength ?? NaN);
       const actualMimeType = String(object?.metadata?.mimetype ?? object?.metadata?.contentType ?? "").trim().toLowerCase();
@@ -218,7 +218,7 @@ export function createTaskAttachmentService(overrides?: AttachmentDependencies) 
       const db = await getDatabase(deps.getDb);
       const attachment = await getOwnedAttachment(db, userId, attachmentId);
       if (attachment.status !== "confirmed") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O anexo ainda não foi confirmado." });
-      const { data, error } = await storage.storage.from(bucketName()).createSignedUrl(
+      const { data, error } = await storage.storage.from(getAttachmentBucketName()).createSignedUrl(
         attachment.storagePath,
         DOWNLOAD_URL_TTL_SECONDS,
         { download: attachment.originalName },
@@ -267,7 +267,7 @@ export function createTaskAttachmentService(overrides?: AttachmentDependencies) 
       let removed = 0;
       for (const attachment of stale) {
         try {
-          const result = await storage.storage.from(bucketName()).remove([attachment.storagePath]);
+          const result = await storage.storage.from(getAttachmentBucketName()).remove([attachment.storagePath]);
           if (result.error) continue;
           await db.delete(taskAttachments).where(eq(taskAttachments.id, attachment.id));
           removed += 1;

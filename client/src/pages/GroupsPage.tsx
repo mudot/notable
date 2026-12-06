@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, CalendarDays, Check, ChevronRight, Crown, LoaderCircle, MessageCircle, MessageSquareText, Plus, Send, Shield, Trash2, UserPlus, UsersRound, Vote, X } from "lucide-react";
+import { Activity, ArrowLeft, CalendarDays, Check, ChevronRight, Clock3, Crown, Download, FileText, LoaderCircle, MessageCircle, MessageSquareText, Paperclip, Plus, Send, Shield, Trash2, UserPlus, UsersRound, Vote, X } from "lucide-react";
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import { trpc } from "@/lib/trpc";
@@ -11,13 +11,15 @@ type Member = Outputs["team"]["members"][number];
 type TeamTask = Outputs["team"]["tasks"]["list"][number];
 type TeamPoll = Outputs["team"]["polls"]["list"][number];
 type FeedPost = Outputs["team"]["feed"]["list"][number];
-type GroupTab = "members" | "tasks" | "polls" | "wall";
+type TeamSubtask = Outputs["team"]["subtasks"]["list"][number];
+type GroupTab = "members" | "tasks" | "polls" | "wall" | "activities";
 
 const roleLabel: Record<Group["role"], string> = { owner: "Dono", admin: "Admin", member: "Membro" };
 const tabItems: { id: GroupTab; label: string; icon: typeof UsersRound }[] = [
   { id: "tasks", label: "Tarefas", icon: Check },
   { id: "polls", label: "Enquetes", icon: Vote },
   { id: "wall", label: "Mural", icon: MessageSquareText },
+  { id: "activities", label: "Atividades", icon: Activity },
   { id: "members", label: "Membros", icon: UsersRound },
 ];
 
@@ -115,6 +117,7 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
     {activeTab === "tasks" ? <GroupTasksPanel teamId={group.id} members={members}/>
       : activeTab === "wall" ? <GroupFeedPanel teamId={group.id}/>
       : activeTab === "polls" ? <GroupPollsPanel teamId={group.id}/>
+      : activeTab === "activities" ? <GroupActivityPanel teamId={group.id}/>
       : <section className="group-members-panel" aria-labelledby="group-members-title">
       <div className="group-section-heading"><div><h2 id="group-members-title">Membros</h2><p>As pessoas que fazem parte deste grupo.</p></div><span className="group-member-count">{members.length}</span></div>
       {membersQuery.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando membros…</div>
@@ -137,6 +140,7 @@ function GroupTasksPanel({ teamId, members }: { teamId: number; members: Member[
   const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [commentsTask, setCommentsTask] = useState<TeamTask | null>(null);
+  const [detailsTask, setDetailsTask] = useState<TeamTask | null>(null);
   const refresh = () => utils.team.tasks.list.invalidate({ teamId });
   const create = trpc.team.tasks.create.useMutation({ onSuccess: async () => { await refresh(); setOpen(false); setTitle(""); setDescription(""); setPriority("medium"); setAssigneeId(""); setDueDate(""); toast.success("Tarefa adicionada ao grupo."); }, onError: error => toast.error(error.message) });
   const update = trpc.team.tasks.update.useMutation({ onSuccess: () => void refresh(), onError: error => toast.error(error.message) });
@@ -164,8 +168,10 @@ function GroupTasksPanel({ teamId, members }: { teamId: number; members: Member[
               <select aria-label={`Prioridade de ${task.title}`} value={task.priority} onChange={event => update.mutate({ teamId, id: task.id, priority: event.target.value as TeamTask["priority"] })}>{Object.entries(priorities).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
               <select aria-label={`Responsável por ${task.title}`} value={task.assigneeId ?? ""} onChange={event => update.mutate({ teamId, id: task.id, assigneeId: event.target.value ? Number(event.target.value) : null })}><option value="">Sem responsável</option>{members.map(member => <option key={member.userId} value={member.userId}>{member.name || member.email || "Membro"}</option>)}</select>
               <button type="button" className="group-comment-trigger" aria-label={`Comentários de ${task.title}`} onClick={() => setCommentsTask(task)}><MessageCircle size={15}/><span>Comentários</span></button>
+              <button type="button" className="group-comment-trigger" aria-label={`Subtarefas e anexos de ${task.title}`} onClick={() => setDetailsTask(detailsTask?.id === task.id ? null : task)}><Check size={15}/><span>Detalhes</span></button>
               <button className="icon-button danger-icon" aria-label={`Excluir ${task.title}`} disabled={remove.isPending} onClick={() => { if (window.confirm(`Excluir “${task.title}” do grupo?`)) remove.mutate({ teamId, id: task.id }); }}><Trash2 size={15}/></button>
             </div>
+            {detailsTask?.id === task.id && <TeamTaskDetails teamId={teamId} task={task} members={members}/>}
           </article>)}</div>}
     {open && <div className="dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}><section className="task-dialog group-dialog" role="dialog" aria-modal="true" aria-labelledby="group-task-dialog-title"><header className="dialog-header"><div><span className="eyebrow">TAREFA COLABORATIVA</span><h2 id="group-task-dialog-title">Nova Tarefa</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setOpen(false)}><X size={18}/></button></header><form onSubmit={event => { event.preventDefault(); create.mutate({ teamId, title: title.trim(), description: description.trim() || null, status: "todo", priority, assigneeId: assigneeId ? Number(assigneeId) : null, dueDate: dueDate ? new Date(dueDate) : null }); }}>
       <label className="field-label">Título<input autoFocus required maxLength={240} placeholder="O que vocês precisam fazer?" value={title} onChange={event => setTitle(event.target.value)}/></label>
@@ -182,21 +188,39 @@ function GroupFeedPanel({ teamId }: { teamId: number }) {
   const utils = trpc.useUtils();
   const query = trpc.team.feed.list.useQuery({ teamId }, { retry: false });
   const [message, setMessage] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
   const refresh = async () => {
     await Promise.all([utils.team.feed.list.invalidate({ teamId }), utils.team.polls.list.invalidate({ teamId })]);
   };
-  const post = trpc.team.feed.post.useMutation({ onSuccess: async () => { await refresh(); setMessage(""); toast.success("Recado publicado no mural."); }, onError: error => toast.error(error.message) });
+  const post = trpc.team.feed.post.useMutation({ onSuccess: async () => { await refresh(); }, onError: error => toast.error(error.message) });
+  const createUpload = trpc.team.attachments.createUploadUrl.useMutation();
+  const confirmUpload = trpc.team.attachments.confirm.useMutation();
+  const publishMessage = async () => {
+    const created = await post.mutateAsync({ teamId, content: message.trim() });
+    if (file) {
+      setUploading(true);
+      try {
+        const reservation = await createUpload.mutateAsync({ teamId, feedId: created.id, fileName: file.name, fileType: file.type || "application/octet-stream", sizeBytes: file.size });
+        const response = await fetch(reservation.signedUrl, { method: "PUT", headers: { "Content-Type": reservation.mimeType, "x-upsert": "false" }, body: file });
+        if (!response.ok) throw new Error("O armazenamento recusou o arquivo.");
+        await confirmUpload.mutateAsync({ id: reservation.id });
+      } catch (error) { toast.error(error instanceof Error ? error.message : "Não foi possível anexar o arquivo."); }
+      finally { setUploading(false); }
+    }
+    await refresh(); setMessage(""); setFile(null); toast.success("Recado publicado no mural.");
+  };
   const createPoll = trpc.team.polls.create.useMutation({ onSuccess: async () => { await refresh(); setQuestion(""); setOptions(["", ""]); setPollOpen(false); toast.success("Enquete publicada no mural."); }, onError: error => toast.error(error.message) });
 
   return <section className="team-feed-panel" role="tabpanel" aria-label="Mural do grupo">
     <div className="group-section-heading"><div><h2>Mural do grupo</h2><p>Recados, ideias e decisões compartilhadas.</p></div><button type="button" className="button-secondary" onClick={() => setPollOpen(open => !open)}><Vote size={15}/>{pollOpen ? "Fechar enquete" : "Criar enquete"}</button></div>
-    <form className="team-post-composer" onSubmit={event => { event.preventDefault(); post.mutate({ teamId, content: message.trim() }); }}>
+    <form className="team-post-composer" onSubmit={event => { event.preventDefault(); void publishMessage(); }}>
       <label className="sr-only" htmlFor="team-feed-message">Escreva um recado</label>
       <textarea id="team-feed-message" rows={3} maxLength={5000} placeholder="Compartilhe um recado com o grupo…" value={message} onChange={event => setMessage(event.target.value)}/>
-      <div className="team-composer-footer"><span>{message.length}/5000</span><button className="button-primary" disabled={!message.trim() || post.isPending}><Send size={14}/>{post.isPending ? "Publicando…" : "Publicar recado"}</button></div>
+      <div className="team-composer-footer"><span>{message.length}/5000 {file && <small className="team-selected-file">{file.name}</small>}</span><div className="team-composer-actions"><label className="button-secondary team-file-picker" title="Anexar arquivo"><Paperclip size={15}/><span>Anexar</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" onChange={event => setFile(event.currentTarget.files?.[0] ?? null)}/></label><button className="button-primary" disabled={!message.trim() || post.isPending || uploading}><Send size={14}/>{uploading ? "Enviando anexo…" : post.isPending ? "Publicando…" : "Publicar recado"}</button></div></div>
     </form>
 
     {pollOpen && <form className="team-poll-composer" onSubmit={event => { event.preventDefault(); createPoll.mutate({ teamId, question: question.trim(), options: options.map(value => value.trim()) }); }}>
@@ -212,7 +236,7 @@ function GroupFeedPanel({ teamId }: { teamId: number }) {
         : query.data?.length ? <div className="team-feed-list">{query.data.map(postItem => <article className="team-feed-post" key={postItem.id}>
           <div className="team-feed-avatar">{(postItem.authorName?.trim() || postItem.authorEmail || "?").slice(0, 1).toLocaleUpperCase("pt-BR")}</div>
           <div className="team-feed-post-body"><header><div><b>{postItem.authorName?.trim() || postItem.authorEmail || "Membro do grupo"}</b><small>{postItem.type === "poll" ? "publicou uma enquete" : "compartilhou um recado"}</small></div><time dateTime={new Date(postItem.createdAt).toISOString()}>{new Date(postItem.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).replace(".", "")}</time></header>
-            {postItem.type === "poll" && postItem.poll ? <PollCard teamId={teamId} poll={postItem.poll} compact/> : <p className="team-feed-content">{postItem.content}</p>}
+            {postItem.type === "poll" && postItem.poll ? <PollCard teamId={teamId} poll={postItem.poll} compact/> : <><p className="team-feed-content">{postItem.content}</p><TeamPostAttachments teamId={teamId} feedId={postItem.id}/></>}
           </div>
         </article>)}</div>
           : <div className="team-feed-empty"><span className="group-placeholder-icon"><MessageSquareText size={20}/></span><h3>O mural começa com vocês</h3><p>Publique o primeiro recado ou abra uma enquete para decidir algo juntos.</p></div>}
@@ -228,6 +252,25 @@ function GroupPollsPanel({ teamId }: { teamId: number }) {
         : query.data?.length ? <div className="team-polls-list">{query.data.map(poll => <PollCard key={poll.id} teamId={teamId} poll={poll}/>)}</div>
           : <div className="team-feed-empty"><span className="group-placeholder-icon"><Vote size={20}/></span><h3>Nenhuma enquete ainda</h3><p>Abra o Mural para criar a primeira enquete do grupo.</p></div>}
   </section>;
+}
+
+function GroupActivityPanel({ teamId }: { teamId: number }) {
+  const query = trpc.team.activity.list.useQuery({ teamId }, { retry: false });
+  const summaries: Record<string, string> = { task_created: "criou a tarefa", task_completed: "concluiu a tarefa", member_joined: "entrou no grupo", poll_created: "criou uma enquete", message_posted: "publicou um recado", task_assigned: "atribuiu uma tarefa", subtask_created: "adicionou uma subtarefa", subtask_completed: "concluiu uma subtarefa", subtask_assigned: "atribuiu uma subtarefa" };
+  return <section className="team-activity-panel" role="tabpanel" aria-label="Atividades do grupo"><div className="group-section-heading"><div><h2>Atividades</h2><p>Um histórico compartilhado do que aconteceu no grupo.</p></div><Activity size={19}/></div>
+    {query.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando atividades…</div>
+      : query.isError ? <div className="group-inline-error" role="alert">{query.error.message}<button className="button-quiet" onClick={() => void query.refetch()}>Tentar novamente</button></div>
+        : query.data?.length ? <ol className="team-activity-list">{query.data.map(item => { const who = item.userName?.trim() || item.userEmail || "Um membro"; const subject = item.details.title ?? item.details.question ?? item.details.taskTitle ?? item.details.content ?? ""; return <li key={item.id}><span className="team-activity-icon"><Clock3 size={15}/></span><div><p><b>{who}</b> {summaries[item.action] ?? "atualizou o grupo"}{subject && <>: <strong>{String(subject)}</strong></>}</p><time dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleString("pt-BR", { dateStyle: "medium", timeStyle: "short" })}</time></div></li>; })}</ol>
+          : <div className="team-feed-empty"><Activity size={20}/><h3>Ainda não há atividades</h3><p>As ações do grupo aparecerão aqui.</p></div>}
+  </section>;
+}
+
+function TeamPostAttachments({ teamId, feedId }: { teamId: number; feedId: number }) {
+  const query = trpc.team.attachments.list.useQuery({ teamId, feedId }, { retry: false });
+  if (!query.data?.length) return null;
+  return <div className="team-post-attachments" aria-label="Arquivos anexados">{query.data.map(file => file.fileType.startsWith("image/")
+    ? <a key={file.id} className="team-post-image" href={file.signedUrl} target="_blank" rel="noreferrer"><img src={file.signedUrl} alt={file.fileName}/><span>{file.fileName}</span></a>
+    : <a key={file.id} className="team-post-file" href={file.signedUrl} target="_blank" rel="noreferrer" download><FileText size={15}/>{file.fileName}<Download size={13}/></a>)}</div>;
 }
 
 function PollCard({ teamId, poll, compact = false }: { teamId: number; poll: TeamPoll; compact?: boolean }) {
@@ -253,6 +296,44 @@ function PollCard({ teamId, poll, compact = false }: { teamId: number; poll: Tea
     })}</div>
     <footer className="team-poll-card-footer"><span>{poll.createdByName?.trim() || poll.createdByEmail || "Membro"}</span>{hasVoted ? <b>Você já votou</b> : <span>Escolha uma opção para votar</span>}</footer>
   </section>;
+}
+
+function TeamTaskDetails({ teamId, task, members }: { teamId: number; task: TeamTask; members: Member[] }) {
+  const utils = trpc.useUtils();
+  const query = trpc.team.subtasks.list.useQuery({ teamId, taskId: task.id }, { retry: false });
+  const attachments = trpc.team.attachments.list.useQuery({ teamId, taskId: task.id }, { retry: false });
+  const [title, setTitle] = useState("");
+  const [assigneeId, setAssigneeId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => { await Promise.all([utils.team.subtasks.list.invalidate({ teamId, taskId: task.id }), utils.team.attachments.list.invalidate({ teamId, taskId: task.id })]); };
+  const createSubtask = trpc.team.subtasks.create.useMutation({ onSuccess: async () => { await utils.team.subtasks.list.invalidate({ teamId, taskId: task.id }); setTitle(""); setAssigneeId(""); }, onError: error => toast.error(error.message) });
+  const updateSubtask = trpc.team.subtasks.update.useMutation({ onSuccess: () => void utils.team.subtasks.list.invalidate({ teamId, taskId: task.id }), onError: error => toast.error(error.message) });
+  const deleteSubtask = trpc.team.subtasks.delete.useMutation({ onSuccess: () => void utils.team.subtasks.list.invalidate({ teamId, taskId: task.id }), onError: error => toast.error(error.message) });
+  const createUpload = trpc.team.attachments.createUploadUrl.useMutation();
+  const confirmUpload = trpc.team.attachments.confirm.useMutation();
+  const removeAttachment = trpc.team.attachments.delete.useMutation({ onSuccess: refresh, onError: error => toast.error(error.message) });
+  const uploadFile = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const reservation = await createUpload.mutateAsync({ teamId, taskId: task.id, fileName: file.name, fileType: file.type || "application/octet-stream", sizeBytes: file.size });
+      const response = await fetch(reservation.signedUrl, { method: "PUT", headers: { "Content-Type": reservation.mimeType, "x-upsert": "false" }, body: file });
+      if (!response.ok) throw new Error("O armazenamento recusou o arquivo.");
+      await confirmUpload.mutateAsync({ id: reservation.id });
+      await refresh(); toast.success("Anexo adicionado à tarefa.");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Não foi possível enviar o anexo."); }
+    finally { setBusy(false); }
+  };
+  return <div className="team-task-details">
+    <section aria-label="Subtarefas"><h4>Subtarefas</h4><form className="team-subtask-form" onSubmit={event => { event.preventDefault(); createSubtask.mutate({ teamId, taskId: task.id, title: title.trim(), assigneeId: assigneeId ? Number(assigneeId) : null }); }}>
+      <input aria-label="Título da subtarefa" maxLength={240} placeholder="Adicionar uma subtarefa…" value={title} onChange={event => setTitle(event.target.value)}/>
+      <select aria-label="Responsável pela subtarefa" value={assigneeId} onChange={event => setAssigneeId(event.target.value)}><option value="">Sem responsável</option>{members.map(member => <option key={member.userId} value={member.userId}>{member.name || member.email || "Membro"}</option>)}</select>
+      <button className="button-secondary" disabled={!title.trim() || createSubtask.isPending}><Plus size={14}/> Adicionar</button>
+    </form>
+    {query.data?.length ? <ul className="team-subtask-list">{query.data.map(item => <li key={item.id}><label><input type="checkbox" checked={item.isCompleted} onChange={event => updateSubtask.mutate({ teamId, id: item.id, isCompleted: event.target.checked })}/><span className={item.isCompleted ? "completed" : ""}>{item.title}</span></label><select aria-label={`Responsável por ${item.title}`} value={item.assigneeId ?? ""} onChange={event => updateSubtask.mutate({ teamId, id: item.id, assigneeId: event.target.value ? Number(event.target.value) : null })}><option value="">Sem responsável</option>{members.map(member => <option key={member.userId} value={member.userId}>{member.name || member.email || "Membro"}</option>)}</select><button type="button" className="icon-button danger-icon" aria-label={`Excluir ${item.title}`} onClick={() => deleteSubtask.mutate({ teamId, id: item.id })}><Trash2 size={14}/></button></li>)}</ul> : <p className="team-detail-empty">Nenhuma subtarefa adicionada.</p>}</section>
+    <section aria-label="Anexos da tarefa"><div className="team-attachment-heading"><h4>Anexos</h4><label className="button-secondary team-file-picker"><Paperclip size={14}/>{busy ? "Enviando…" : "Anexar arquivo"}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" disabled={busy} onChange={event => { void uploadFile(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }}/></label></div>
+      {attachments.data?.length ? <div className="team-attachment-list">{attachments.data.map(file => <div className="team-attachment-item" key={file.id}>{file.fileType.startsWith("image/") ? <a href={file.signedUrl} target="_blank" rel="noreferrer"><img src={file.signedUrl} alt={file.fileName}/></a> : <FileText size={18}/>}<a href={file.signedUrl} target="_blank" rel="noreferrer" download>{file.fileName}<Download size={13}/></a><button type="button" className="icon-button danger-icon" aria-label={`Remover ${file.fileName}`} onClick={() => removeAttachment.mutate({ id: file.id })}><Trash2 size={14}/></button></div>)}</div> : <p className="team-detail-empty">Nenhum anexo nesta tarefa.</p>}</section>
+  </div>;
 }
 
 function TeamTaskCommentsPanel({ teamId, task, onClose }: { teamId: number; task: TeamTask; onClose: () => void }) {

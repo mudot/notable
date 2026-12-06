@@ -43,6 +43,13 @@
       "when": 1796593887691,
       "tag": "0005_team_communication",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796594362075,
+      "tag": "0006_team_activity_subtasks_attachments_notifications",
+      "breakpoints": true
     }
   ]
 }

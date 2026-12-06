@@ -2,6 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { teamMembers, teamTasks, teams, users } from "../drizzle/schema";
 import { getDb } from "./db";
+import { recordTeamEvent } from "./teamActivityService";
 
 const TEAM_NOT_FOUND = "Grupo não encontrado ou você não participa dele.";
 type TeamDatabase = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -46,6 +47,7 @@ export async function createTeam(userId: number, rawName: string) {
   return db.transaction(async tx => {
     const [team] = await tx.insert(teams).values({ name, ownerId: userId }).returning();
     await tx.insert(teamMembers).values({ teamId: team.id, userId, role: "owner" });
+    await recordTeamEvent(tx, { teamId: team.id, actorId: userId, action: "member_joined", details: { memberId: userId, role: "owner" } });
     return { ...team, role: "owner" as const };
   });
 }
@@ -82,10 +84,14 @@ export async function inviteTeamMember(userId: number, teamId: number, rawEmail:
   }
 
   const targetUserId = matches[0]!.id;
-  const [membership] = await db.insert(teamMembers)
-    .values({ teamId, userId: targetUserId, role: "member" })
-    .onConflictDoNothing()
-    .returning({ userId: teamMembers.userId, role: teamMembers.role, joinedAt: teamMembers.joinedAt });
+  const membership = await db.transaction(async tx => {
+    const [added] = await tx.insert(teamMembers).values({ teamId, userId: targetUserId, role: "member" }).onConflictDoNothing()
+      .returning({ userId: teamMembers.userId, role: teamMembers.role, joinedAt: teamMembers.joinedAt });
+    if (!added) return undefined;
+    const [team] = await tx.select({ name: teams.name }).from(teams).where(eq(teams.id, teamId)).limit(1);
+    await recordTeamEvent(tx, { teamId, actorId: userId, action: "member_joined", details: { memberId: targetUserId, email }, notification: { title: "Você entrou em um grupo", message: team?.name ?? "Grupo", type: "group_invite", recipients: [targetUserId], link: `/groups/${teamId}` } });
+    return added;
+  });
 
   if (!membership) throw new TRPCError({ code: "CONFLICT", message: "Essa pessoa já faz parte do grupo." });
   return { ...membership, email };

@@ -16,6 +16,9 @@ import { scanService } from "./scanService";
 import { createTeam, inviteTeamMember, listTeamMembers, listTeams, removeTeamMember } from "./teamService";
 import { createTeamTask, deleteTeamTask, listTeamTasks, sharePersonalTask, updateTeamTask } from "./teamTaskService";
 import { addTeamTaskComment, createTeamPoll, listTeamFeed, listTeamPolls, listTeamTaskComments, postTeamMessage, voteInTeamPoll } from "./teamCommunicationService";
+import { listNotifications, listTeamActivity, markAllNotificationsRead, markNotificationRead } from "./teamActivityService";
+import { createTeamSubtask, deleteTeamSubtask, listTeamSubtasks, updateTeamSubtask } from "./teamSubtaskService";
+import { confirmTeamAttachment, createTeamAttachmentUpload, deleteTeamAttachment, listTeamAttachments } from "./teamAttachmentService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -126,6 +129,11 @@ export const appRouter = router({
     cancelUpload: protectedProcedure.input(z.object({ attachmentId: z.string().uuid() }))
       .mutation(({ ctx, input }) => attachmentService.cancelUpload(ctx.user.id, input.attachmentId)),
   }),
+  notifications: router({
+    list: protectedProcedure.query(({ ctx }) => listNotifications(ctx.user.id)),
+    markRead: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => markNotificationRead(ctx.user.id, input.id)),
+    markAllRead: protectedProcedure.mutation(({ ctx }) => markAllNotificationsRead(ctx.user.id)),
+  }),
   scan: router({
     create: protectedProcedure.input(z.object({ name: z.string().min(1).max(255), mimeType: z.string().max(127), sizeBytes: z.number().int().positive().max(25 * 1024 * 1024) })).mutation(({ ctx, input }) => scanService.create(ctx.user.id, input, ctx.user.openId)),
     list: protectedProcedure.query(({ ctx }) => scanService.list(ctx.user.id)),
@@ -146,6 +154,21 @@ export const appRouter = router({
       .query(({ ctx, input }) => listTeamMembers(ctx.user.id, input.teamId)),
     removeMember: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), userId: z.number().int().positive().optional() }))
       .mutation(({ ctx, input }) => removeTeamMember(ctx.user.id, input.teamId, input.userId)),
+    activity: router({
+      list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => listTeamActivity(ctx.user.id, input.teamId)),
+    }),
+    subtasks: router({
+      list: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive() })).query(({ ctx, input }) => listTeamSubtasks(ctx.user.id, input.teamId, input.taskId)),
+      create: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive(), title: z.string().trim().min(1).max(240), assigneeId: z.number().int().positive().nullable().optional() })).mutation(({ ctx, input }) => createTeamSubtask(ctx.user.id, input)),
+      update: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), id: z.number().int().positive(), isCompleted: z.boolean().optional(), assigneeId: z.number().int().positive().nullable().optional() }).refine(input => input.isCompleted !== undefined || input.assigneeId !== undefined, "Informe o campo para atualizar.")).mutation(({ ctx, input }) => updateTeamSubtask(ctx.user.id, input)),
+      delete: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), id: z.number().int().positive() })).mutation(({ ctx, input }) => deleteTeamSubtask(ctx.user.id, input.teamId, input.id)),
+    }),
+    attachments: router({
+      createUploadUrl: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive().nullable().optional(), feedId: z.number().int().positive().nullable().optional(), fileName: z.string().min(1).max(1024), fileType: z.string().min(1).max(127), sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) })).mutation(({ ctx, input }) => createTeamAttachmentUpload(ctx.user.id, input)),
+      confirm: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => confirmTeamAttachment(ctx.user.id, input.id)),
+      list: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive().optional(), feedId: z.number().int().positive().optional() }).refine(input => (input.taskId !== undefined) !== (input.feedId !== undefined), "Informe uma tarefa ou publicação.")).query(({ ctx, input }) => listTeamAttachments(ctx.user.id, input)),
+      delete: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(({ ctx, input }) => deleteTeamAttachment(ctx.user.id, input.id)),
+    }),
     feed: router({
       list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() }))
         .query(({ ctx, input }) => listTeamFeed(ctx.user.id, input.teamId)),
