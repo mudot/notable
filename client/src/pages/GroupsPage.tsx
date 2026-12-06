@@ -112,7 +112,7 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
       </div>
     </div>
 
-    <div className="group-tabs" role="tablist" aria-label="Seções do grupo">{tabItems.map(tab => { const Icon = tab.icon; return <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} className={`group-tab ${activeTab === tab.id ? "selected" : ""}`} onClick={() => setActiveTab(tab.id)}><Icon size={15}/>{tab.label}</button>; })}</div>
+    <div className="group-tabs" role="tablist" aria-label="Seções do grupo">{tabItems.map(tab => { const Icon = tab.icon; return <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} className={`group-tab ${activeTab === tab.id ? "selected" : ""}`} onClick={() => setActiveTab(tab.id)}><Icon size={20} aria-hidden="true"/>{tab.label}</button>; })}</div>
 
     {activeTab === "tasks" ? <GroupTasksPanel teamId={group.id} members={members}/>
       : activeTab === "wall" ? <GroupFeedPanel teamId={group.id}/>
