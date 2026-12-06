@@ -336,43 +336,39 @@ export default function ScannerPage() {
               <Pencil size={16} aria-hidden="true" style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", color: "var(--muted-foreground)", pointerEvents: "none" }} />
             </span>
           </label>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap", width: "100%", margin: "16px 0" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "1 1 600px", minWidth: 0, overflowX: "auto", paddingBottom: 4, scrollbarWidth: "thin", WebkitOverflowScrolling: "touch" }}>
-              {(["original", "gray", "text", "bw", "contrast"] as ScanFilter[]).map(value => (
-                <Button key={value} disabled={busy} variant={filter === value ? "default" : "outline"} style={{ height: 50, minHeight: 50, flexShrink: 0, whiteSpace: "nowrap" }} onClick={() => {
-                  filterRef.current = value;
-                  setFilter(value);
-                  const base = finalized ? originalFinalRef.current : sourceCanvasRef.current;
-                  if (finalized && base) {
-                    const updated = document.createElement("canvas");
-                    void renderScannerFilter(base, value, updated).then(() => {
-                      filteredFinalRef.current = updated;
-                      setFinalSourceCanvas(updated);
-                      setHasUnsavedChanges(true);
-                    });
-                  } else if (base && canvasRef.current) void renderScannerFilter(base, value, canvasRef.current);
-                }}>
-                  {({ original: "Original", gray: "Cinza", text: "Documento", bw: "P&B adaptativo", contrast: "Contraste/Nitidez" })[value]}
-                </Button>
-              ))}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, marginLeft: "auto", flexShrink: 0 }}>
-              {!finalized && <label htmlFor="scanner-zoom" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span>Zoom</span>
-                <select id="scanner-zoom" value={zoom} onChange={event => setZoom(event.target.value as ScannerZoom)} className="rounded-md border border-input bg-background px-3 text-foreground" style={{ height: 50, minHeight: 50, boxSizing: "border-box" }}>
-                  <option value="fit">Ajustar</option>
-                  <option value="custom">Personalizado</option>
-                  <option value="10">10%</option>
-                  <option value="20">20%</option>
-                  <option value="50">50%</option>
-                  <option value="70">70%</option>
-                  <option value="100">100%</option>
-                  <option value="120">120%</option>
-                  <option value="150">150%</option>
-                </select>
-              </label>}
-              {!finalized && corners && <Button disabled={busy} onClick={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)} style={{ height: 50, minHeight: 50, paddingInline: 20, fontSize: 16, fontWeight: 600, whiteSpace: "nowrap" }}><Check size={20} /> Confirmar Recorte</Button>}
-            </div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-start", gap: 16, flexWrap: "wrap", width: "100%", margin: "16px 0" }}>
+            {(["original", "gray", "text", "bw", "contrast"] as ScanFilter[]).map(value => (
+              <Button key={value} disabled={busy} variant={filter === value ? "default" : "outline"} style={{ height: 50, minHeight: 50, flexShrink: 0, whiteSpace: "nowrap" }} onClick={() => {
+                filterRef.current = value;
+                setFilter(value);
+                const base = finalized ? originalFinalRef.current : sourceCanvasRef.current;
+                if (finalized && base) {
+                  const updated = document.createElement("canvas");
+                  void renderScannerFilter(base, value, updated).then(() => {
+                    filteredFinalRef.current = updated;
+                    setFinalSourceCanvas(updated);
+                    setHasUnsavedChanges(true);
+                  });
+                } else if (base && canvasRef.current) void renderScannerFilter(base, value, canvasRef.current);
+              }}>
+                {({ original: "Original", gray: "Cinza", text: "Documento", bw: "P&B adaptativo", contrast: "Contraste/Nitidez" })[value]}
+              </Button>
+            ))}
+            {!finalized && <label htmlFor="scanner-zoom" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Zoom</span>
+              <select id="scanner-zoom" value={zoom} onChange={event => setZoom(event.target.value as ScannerZoom)} className="rounded-md border border-input bg-background px-3 text-foreground" style={{ height: 50, minHeight: 50, boxSizing: "border-box" }}>
+                <option value="fit">Ajustar</option>
+                <option value="custom">Personalizado</option>
+                <option value="10">10%</option>
+                <option value="20">20%</option>
+                <option value="50">50%</option>
+                <option value="70">70%</option>
+                <option value="100">100%</option>
+                <option value="120">120%</option>
+                <option value="150">150%</option>
+              </select>
+            </label>}
+            {!finalized && corners && <Button disabled={busy} onClick={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)} style={{ height: 50, minHeight: 50, paddingInline: 20, fontSize: 16, fontWeight: 600, whiteSpace: "nowrap" }}><Check size={20} /> Confirmar Recorte</Button>}
           </div>
           {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} zoom={zoom} customScale={customScale} onZoomChange={scale => { setCustomScale(scale); setZoom("custom"); }} onChange={setCorners}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "100%" }} /></ScannerCornerEditor> : finalized && finalSourceCanvas ? <ScannerFinalAdjuster source={finalSourceCanvas} onCanvasChange={onFinalCanvasChange} /> : !finalized ? <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} /> : null}
           {finalized ? (
