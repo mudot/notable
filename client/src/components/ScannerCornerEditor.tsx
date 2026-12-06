@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode, PointerEvent, WheelEvent } from "react";
+import type { ReactNode, PointerEvent } from "react";
 import { isValidScannerCorners, mapDisplayedPointToPixels, type ScannerCorners } from "@/lib/scannerEngine";
 
 const names = ["topLeftCorner", "topRightCorner", "bottomRightCorner", "bottomLeftCorner"] as const;
@@ -18,7 +18,7 @@ export function imageCorners(width: number, height: number): ScannerCorners {
 }
 
 export default function ScannerCornerEditor({
-  width, height, corners, imageSrc, showSourceImage, zoom, customScale, onZoomChange, onChange, onConfirm, children,
+  width, height, corners, imageSrc, showSourceImage, zoom, customScale, onZoomChange, onChange, children,
 }: {
   width: number;
   height: number;
@@ -29,7 +29,6 @@ export default function ScannerCornerEditor({
   customScale: number;
   onZoomChange: (scale: number) => void;
   onChange: (corners: ScannerCorners) => void;
-  onConfirm: () => void;
   children: ReactNode;
 }) {
   const [active, setActive] = useState<CornerName | null>(null);
@@ -63,6 +62,19 @@ export default function ScannerCornerEditor({
   );
   const scale = zoom === "fit" ? fitScale : zoom === "custom" ? customScale : Number(zoom) / 100;
 
+  useEffect(() => {
+    const element = viewportRef.current;
+    if (!element) return;
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const nextScale = Math.max(0.05, Math.min(3, scale * Math.exp(-event.deltaY * 0.001)));
+      onZoomChange(nextScale);
+    };
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => element.removeEventListener("wheel", handleWheel);
+  }, [scale, onZoomChange]);
+
   const pointFromEvent = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     if (!box.width || !box.height) return null;
@@ -78,9 +90,15 @@ export default function ScannerCornerEditor({
   };
   const startPan = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    event.preventDefault();
     panDragRef.current = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, panX: pan.x, panY: pan.y };
     setIsPanning(true);
-    event.currentTarget.setPointerCapture(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      panDragRef.current = null;
+      setIsPanning(false);
+    }
   };
   const movePan = (event: PointerEvent<HTMLDivElement>) => {
     const drag = panDragRef.current;
@@ -93,10 +111,10 @@ export default function ScannerCornerEditor({
       setIsPanning(false);
     }
   };
-  const zoomWheel = (event: WheelEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const nextScale = Math.max(0.05, Math.min(3, scale * Math.exp(-event.deltaY * 0.001)));
-    onZoomChange(nextScale);
+  const losePanCapture = (event: PointerEvent<HTMLDivElement>) => {
+    if (panDragRef.current?.pointerId !== event.pointerId) return;
+    panDragRef.current = null;
+    setIsPanning(false);
   };
 
   return <div
@@ -105,7 +123,7 @@ export default function ScannerCornerEditor({
     onPointerMove={movePan}
     onPointerUp={stopPan}
     onPointerCancel={stopPan}
-    onWheel={zoomWheel}
+    onLostPointerCapture={losePanCapture}
     style={{ width: "100%", height: "60vh", minHeight: 300, maxHeight: "60vh", overflow: "hidden", position: "relative", touchAction: "none", borderRadius: 8, background: "#111", cursor: isPanning ? "grabbing" : "grab" }}
     aria-label="Viewport de recorte: arraste para mover e use a roda do mouse para zoom"
   >
@@ -119,7 +137,6 @@ export default function ScannerCornerEditor({
           <circle cx={corners[name].x} cy={corners[name].y} r={8 / scale} fill="#ffcc3d" stroke="#fff" strokeWidth={2 / scale} />
         </g>)}
       </svg>}
-      <button type="button" disabled={!pointsReady} onPointerDown={event => event.stopPropagation()} onClick={() => { if (pointsReady) onConfirm(); }} style={{ position: "absolute", right: 12, bottom: 12, zIndex: 2, border: 0, borderRadius: 24, minWidth: 48, minHeight: 48, background: "#6558d3", color: "white", fontSize: 22, cursor: pointsReady ? "pointer" : "not-allowed" }} aria-label="Confirmar recorte">✓</button>
     </div>
   </div>;
 }

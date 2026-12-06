@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, FileImage, FileText, MoreHorizontal, ScanLine, Trash2, Pencil, Search } from "lucide-react";
+import { Camera, Check, FileImage, FileText, MoreHorizontal, ScanLine, Trash2, Pencil, Search } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { type ScanFilter } from "@/lib/scannerFilters";
@@ -333,21 +333,21 @@ export default function ScannerPage() {
             <span>Nome do arquivo</span>
             <input id="scanner-title" type="text" required maxLength={255} value={scanTitle} onChange={event => setScanTitle(event.target.value)} placeholder="Ex.: recibo de dezembro" />
           </label>
-          {!finalized && <label htmlFor="scanner-zoom" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
-            <span>Zoom</span>
-            <select id="scanner-zoom" value={zoom} onChange={event => setZoom(event.target.value as ScannerZoom)}>
-              <option value="fit">Ajustar</option>
-              <option value="custom">Personalizado</option>
-              <option value="10">10%</option>
-              <option value="20">20%</option>
-              <option value="50">50%</option>
-              <option value="70">70%</option>
-              <option value="100">100%</option>
-              <option value="120">120%</option>
-              <option value="150">150%</option>
-            </select>
-          </label>}
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
+              {!finalized && <label htmlFor="scanner-zoom" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Zoom</span>
+                <select id="scanner-zoom" value={zoom} onChange={event => setZoom(event.target.value as ScannerZoom)}>
+                  <option value="fit">Ajustar</option>
+                  <option value="custom">Personalizado</option>
+                  <option value="10">10%</option>
+                  <option value="20">20%</option>
+                  <option value="50">50%</option>
+                  <option value="70">70%</option>
+                  <option value="100">100%</option>
+                  <option value="120">120%</option>
+                  <option value="150">150%</option>
+                </select>
+              </label>}
               {(["original", "gray", "text", "bw", "contrast"] as ScanFilter[]).map(value => (
                 <Button key={value} disabled={busy} variant={filter === value ? "default" : "outline"} onClick={() => {
                   filterRef.current = value;
@@ -365,8 +365,9 @@ export default function ScannerPage() {
                   {({ original: "Original", gray: "Cinza", text: "Documento", bw: "P&B adaptativo", contrast: "Contraste/Nitidez" })[value]}
                 </Button>
               ))}
+              {!finalized && corners && <Button disabled={busy} onClick={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)} style={{ minHeight: 48, paddingInline: 20, fontSize: 16, fontWeight: 600 }}><Check size={20} /> Confirmar recorte</Button>}
             </div>
-          {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} zoom={zoom} customScale={customScale} onZoomChange={scale => { setCustomScale(scale); setZoom("custom"); }} onChange={setCorners} onConfirm={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "100%" }} /></ScannerCornerEditor> : finalized && finalSourceCanvas ? <ScannerFinalAdjuster source={finalSourceCanvas} onCanvasChange={onFinalCanvasChange} /> : !finalized ? <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} /> : null}
+          {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} zoom={zoom} customScale={customScale} onZoomChange={scale => { setCustomScale(scale); setZoom("custom"); }} onChange={setCorners}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "100%" }} /></ScannerCornerEditor> : finalized && finalSourceCanvas ? <ScannerFinalAdjuster source={finalSourceCanvas} onCanvasChange={onFinalCanvasChange} /> : !finalized ? <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} /> : null}
           {finalized ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
               <Button onClick={() => void exportPdf()}><FileText /> PDF</Button>
