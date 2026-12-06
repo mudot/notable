@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { CornerEditor, CornerPoints } from "scanic";
 import { Camera, FileImage, FileText, MoreHorizontal, ScanLine, Trash2, Pencil, Search } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { type ScanFilter } from "@/lib/scannerFilters";
-import { drawCanvasWithFilter, drawScannerImage, loadLocalScannerImage } from "@/lib/scannerCanvas";
+import { drawScannerImage, loadLocalScannerImage } from "@/lib/scannerCanvas";
+import ScannerCornerEditor, { imageCorners } from "@/components/ScannerCornerEditor";
+import { detectScannerCorners, extractScannerPaper, mapEditorCornersToPixels, cloneScannerCanvas, renderScannerFilter, type ScannerCorners } from "@/lib/scannerEngine";
 import { fetchWithSupabaseAuthRetry } from "@/lib/supabaseUploadAuth";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
@@ -51,12 +52,13 @@ export default function ScannerPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const editorContainerRef = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<CornerEditor | null>(null);
+  const originalFinalRef = useRef<HTMLCanvasElement | null>(null);
   const filterRef = useRef<ScanFilter>("original");
-  const confirmRef = useRef<(corners: CornerPoints) => Promise<void>>(async () => undefined);
+  const confirmRef = useRef<(corners: ScannerCorners, viewWidth: number, viewHeight: number) => Promise<void>>(async () => undefined);
   const confirmingRef = useRef(false);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [sourceSize, setSourceSize] = useState({ width: 1, height: 1 });
+  const [corners, setCorners] = useState<ScannerCorners | null>(null);
   const [filter, setFilter] = useState<ScanFilter>("original");
   const [finalized, setFinalized] = useState(false);
   const [finalCanvas, setFinalCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -83,21 +85,18 @@ export default function ScannerPage() {
     await utils.scan.list.invalidate();
   };
 
-  const finalizeScan = async (corners: CornerPoints) => {
+  const finalizeScan = async (editorCorners: ScannerCorners, viewWidth: number, viewHeight: number) => {
     if (confirmingRef.current) return;
     confirmingRef.current = true;
     setBusy(true);
     try {
       const source = sourceCanvasRef.current;
       if (!source) throw new Error("A imagem original do Scanner não está disponível.");
-      const { extractDocument } = await import("scanic");
-      const result = await extractDocument(source, corners, { output: "canvas" });
-      if (!result.success || !(result.output instanceof HTMLCanvasElement)) {
-        throw new Error("Não foi possível corrigir a perspectiva. Ajuste os pontos e tente novamente.");
-      }
-
+      const pixelCorners = mapEditorCornersToPixels(editorCorners, viewWidth, viewHeight, source.width, source.height);
+      const rectified = await extractScannerPaper(source, pixelCorners);
+      originalFinalRef.current = cloneScannerCanvas(rectified);
       const filteredCanvas = document.createElement("canvas");
-      drawCanvasWithFilter(result.output, filterRef.current, filteredCanvas);
+      await renderScannerFilter(originalFinalRef.current, filterRef.current, filteredCanvas);
       setFinalCanvas(filteredCanvas);
       setFinalized(true);
       await persistFinalCanvas(filteredCanvas);
@@ -114,60 +113,38 @@ export default function ScannerPage() {
   useEffect(() => {
     if (!image || finalized) return;
     const previewCanvas = canvasRef.current;
-    const container = editorContainerRef.current;
-    if (!previewCanvas || !container) return;
+    if (!previewCanvas) return;
 
     let cancelled = false;
-    let editor: CornerEditor | null = null;
     const sourceCanvas = document.createElement("canvas");
     sourceCanvasRef.current = sourceCanvas;
 
     try {
       const dimensions = drawScannerImage(image, "original", sourceCanvas);
-      drawCanvasWithFilter(sourceCanvas, filterRef.current, previewCanvas);
-      console.debug("[scanner-editor] imagem original e canvas", {
-        ...dimensions,
-        previewWidth: previewCanvas.width,
-        previewHeight: previewCanvas.height,
-      });
+      setSourceSize({ width: dimensions.canvasWidth, height: dimensions.canvasHeight });
+      void renderScannerFilter(sourceCanvas, filterRef.current, previewCanvas);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível mostrar a imagem.");
       return;
     }
 
     void (async () => {
-      const { scanDocument, createCornerEditor } = await import("scanic");
-      let corners: CornerPoints | undefined;
-      try {
-        corners = (await scanDocument(sourceCanvas, { output: "canvas", maxProcessingDimension: 2000 })).corners ?? undefined;
-      } catch {
-        // A detecção automática é opcional; o editor manual continua disponível.
-      }
+      const detected = await detectScannerCorners(sourceCanvas);
       if (cancelled) return;
-      editor = createCornerEditor({
-        container,
-        image: previewCanvas,
-        ...(corners ? { corners } : {}),
-        handleHitArea: 48,
-        onConfirm: adjustedCorners => { void confirmRef.current(adjustedCorners); },
-      });
-      editorRef.current = editor;
+      setCorners(detected ?? imageCorners(sourceCanvas.width, sourceCanvas.height));
     })().catch(() => {
       if (!cancelled) toast.error("A imagem foi carregada, mas não foi possível iniciar o ajuste de cantos.");
     });
 
     return () => {
       cancelled = true;
-      editor?.destroy();
-      if (editorRef.current === editor) editorRef.current = null;
-      container.replaceChildren();
       if (sourceCanvasRef.current === sourceCanvas) sourceCanvasRef.current = null;
     };
   }, [image, finalized]);
 
   useEffect(() => {
     if (!finalized || !finalCanvas || !canvasRef.current) return;
-    drawCanvasWithFilter(finalCanvas, "original", canvasRef.current);
+    void renderScannerFilter(originalFinalRef.current ?? finalCanvas, filterRef.current, canvasRef.current);
   }, [finalized, finalCanvas]);
 
   const load = async (file: File) => {
@@ -175,6 +152,8 @@ export default function ScannerPage() {
     filterRef.current = "original";
     setFilter("original");
     setImage(null);
+    setCorners(null);
+    originalFinalRef.current = null;
     setFinalCanvas(null);
     setFinalized(false);
     setCurrentScanId(null);
@@ -190,7 +169,7 @@ export default function ScannerPage() {
   };
 
   const saveAgain = async () => {
-    if (!finalCanvas || currentScanId || busy) return;
+    if (!finalCanvas || busy) return;
     setBusy(true);
     try {
       await persistFinalCanvas(finalCanvas);
@@ -204,6 +183,8 @@ export default function ScannerPage() {
 
   const startNewScan = () => {
     setImage(null);
+    setCorners(null);
+    originalFinalRef.current = null;
     setFinalCanvas(null);
     setFinalized(false);
     setCurrentScanId(null);
@@ -285,21 +266,20 @@ export default function ScannerPage() {
       <section className="settings-card">
         <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}><FileImage /> Escolher imagem</Button>
         {image && <>
-          {!finalized && <>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
-              {(["original", "gray", "bw", "contrast"] as ScanFilter[]).map(value => (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
+              {(["original", "gray", "text", "bw", "contrast"] as ScanFilter[]).map(value => (
                 <Button key={value} disabled={busy} variant={filter === value ? "default" : "outline"} onClick={() => {
                   filterRef.current = value;
                   setFilter(value);
-                  if (sourceCanvasRef.current && canvasRef.current) drawCanvasWithFilter(sourceCanvasRef.current, value, canvasRef.current);
+                  const base = finalized ? originalFinalRef.current : sourceCanvasRef.current;
+                  if (base && canvasRef.current) void renderScannerFilter(base, value, canvasRef.current);
+                  if (finalized && base) { const updated = document.createElement("canvas"); void renderScannerFilter(base, value, updated).then(() => setFinalCanvas(updated)); }
                 }}>
-                  {({ original: "Original", gray: "Cinza", bw: "P&B", contrast: "Contraste/Nitidez" })[value]}
+                  {({ original: "Original", gray: "Cinza", text: "Documento", bw: "P&B adaptativo", contrast: "Contraste/Nitidez" })[value]}
                 </Button>
               ))}
             </div>
-            <div ref={editorContainerRef} style={{ maxWidth: 800 }} />
-          </>}
-          <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />
+          {!finalized && corners ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} onChange={setCorners} onConfirm={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "auto" }} /></ScannerCornerEditor> : <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />}
           {finalized ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
               <Button onClick={() => void exportPdf()}><FileText /> PDF</Button>
@@ -312,7 +292,7 @@ export default function ScannerPage() {
                 anchor.click();
               }}>Imagem</Button>
               <Button variant="outline" disabled={busy} onClick={() => void runOcr()}><ScanLine /> OCR</Button>
-              {!currentScanId && <Button variant="outline" disabled={busy} onClick={() => void saveAgain()}>{busy ? "Salvando…" : "Salvar no Scanner"}</Button>}
+              {(!currentScanId || filter !== "original") && <Button variant="outline" disabled={busy} onClick={() => void saveAgain()}>{busy ? "Salvando…" : "Salvar no Scanner"}</Button>}
               {currentScanId && <span role="status" style={{ alignSelf: "center" }}>Digitalização salva</span>}
               <Button variant="outline" disabled={busy} onClick={startNewScan}>Nova digitalização</Button>
             </div>

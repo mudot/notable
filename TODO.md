@@ -36,3 +36,10 @@
 - [ ] **Ações em massa:** permitir selecionar múltiplas tarefas na listagem para concluir ou excluir de uma vez; exibir barra de ações clara/fixa enquanto houver seleção e pedir confirmação antes de excluir em massa.
 - [ ] **Melhorias finais de UX:** fornecer atalhos N para nova tarefa, Esc para fechar modais e / para focar a busca; aplicar microanimações ao concluir e transições ao criar/excluir; melhorar estado vazio com CTA claro; respeitar temas dark/light.
 - [ ] **Validação e entrega da Fase 5.1:** adicionar pelo menos 8 testes novos para cálculo de datas, criação da próxima instância, fim da série e ações em massa; total da suíte igual ou superior a 66. Testar migração somente em MariaDB efêmero, atualizar README com recorrência, capturar via fixture DEV recorrência e ações em massa em tema claro/escuro, executar `pnpm check`, `pnpm build` e `pnpm test`, não publicar nem alterar 4.1/4.2/4.3 e sincronizar checkpoint em `origin/main`.
+
+
+## Fase 1 — evolução profissional do Scanner
+- [x] Instalar `jscanify` e `@jg-stevan/scanner-core`; carregar `jscanify/client`/OpenCV sob demanda, mantendo a rota Scanner em chunk lazy. Evidência: `dist/public/assets/ScannerPage-*.js` separado do entry; OpenCV é script externo somente no fluxo Scanner.
+- [x] Substituir Scanic por editor React/SVG com alças touch-friendly; sugerir deteção jscanify e usar cantos da imagem inteira no fallback.
+- [x] Converter pontos do editor para pixels, retificar com `jscanify.extractPaper`, aplicar presets scanner-core `text`/`bw` e preservar cópia não filtrada para alternância Original/Cinza/P&B adaptativo/Contraste.
+- [x] Testar helpers sem OpenCV real, com scanner-core mockado; `pnpm check`, `pnpm build` e `pnpm test` (118 testes, 19 arquivos) concluídos; commit/push desta Fase 1. O stash `wip-calendar-during-scanner-ui-polish` permaneceu intacto.
