@@ -13,4 +13,5 @@ export const ENV = {
   get googleCalendarClientId() { return process.env.GOOGLE_CLIENT_ID ?? process.env.GOOGLE_CALENDAR_CLIENT_ID ?? ""; },
   get googleCalendarClientSecret() { return process.env.GOOGLE_CLIENT_SECRET ?? process.env.GOOGLE_CALENDAR_CLIENT_SECRET ?? ""; },
   get googleCalendarRedirectUri() { return process.env.GOOGLE_REDIRECT_URI ?? process.env.GOOGLE_CALENDAR_REDIRECT_URI ?? ""; },
+  get googleCalendarWebhookUrl() { return process.env.GOOGLE_CALENDAR_WEBHOOK_URL ?? ""; },
 };

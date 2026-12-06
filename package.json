@@ -14,6 +14,7 @@
     "db:push": "tsx scripts/dev-db-command.ts push",
     "db:migrate": "tsx scripts/dev-db-command.ts migrate",
     "attachments:cleanup": "tsx scripts/cleanup-orphan-attachments.ts",
+    "calendar:renew-watch": "tsx scripts/renew-google-calendar-watch.ts",
     "dev:static": "vite --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
     "build:static": "vite build",
     "db:push:dev": "tsx scripts/dev-db-command.ts push",

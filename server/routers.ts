@@ -7,7 +7,7 @@ import { getDb } from "./db";
 import { categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
-import { disconnectGoogleCalendar, getCalendarConnectionStatus, listCalendarMappings, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
+import { disconnectGoogleCalendar, getCalendarConnectionStatus, importGoogleEventAsTask, listCalendarMappings, listExternalGoogleCalendarEvents, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
 import { createGoogleOAuthStateTicket, GOOGLE_OAUTH_STATE_COOKIE, getGoogleCalendarRedirectUri } from "./googleCalendarOAuth";
 import { ENV } from "./_core/env";
 import { attachmentService, attachmentsConfigured } from "./taskAttachments";
@@ -80,6 +80,8 @@ export const appRouter = router({
   calendar: router({
     connectionStatus: protectedProcedure.query(({ ctx }) => getCalendarConnectionStatus(ctx.user.id)),
     mappings: protectedProcedure.query(({ ctx }) => listCalendarMappings(ctx.user.id)),
+    listExternalEvents: protectedProcedure.query(({ ctx }) => listExternalGoogleCalendarEvents(ctx.user.id)),
+    importEventAsTask: protectedProcedure.input(z.object({ eventId: z.string().min(1).max(512) })).mutation(({ ctx, input }) => importGoogleEventAsTask(ctx.user.id, input.eventId)),
     authorizationUrl: protectedProcedure.mutation(({ ctx }) => {
       if (!ENV.googleCalendarClientId || !ENV.googleCalendarClientSecret) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O Google Calendar ainda não está configurado. Adicione as credenciais do Google no ambiente do servidor." });

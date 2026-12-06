@@ -82,6 +82,10 @@ export async function closeDbForTests() {
   if (process.env.NODE_ENV !== "test") throw new Error("closeDbForTests só pode ser usado em NODE_ENV=test");
   await _testDbCloser?.();
   _testDbCloser = null;
+  await closeDb();
+}
+
+export async function closeDb() {
   await _client?.end({ timeout: 5 });
   _client = null;
   _db = null;

@@ -3,6 +3,7 @@ import express from "express";
 import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerGoogleCalendarOAuthRoutes } from "../googleCalendarOAuth";
+import { registerGoogleCalendarWebhookRoute } from "../googleCalendarWebhook";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
@@ -21,6 +22,7 @@ async function startServer() {
   });
   registerScannerUploadRoute(app);
   registerGoogleCalendarOAuthRoutes(app);
+  registerGoogleCalendarWebhookRoute(app);
   // tRPC API
   app.use(
     "/api/trpc",

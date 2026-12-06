@@ -13,6 +13,8 @@ export async function createPgliteTestDb(): Promise<TestDatabase> {
     await client.exec(migration.replace(/--> statement-breakpoint/g, ""));
     const scansMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0001_scans.sql"), "utf8");
     await client.exec(scansMigration);
+    const calendarMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0002_google_calendar_bidirectional.sql"), "utf8");
+    await client.exec(calendarMigration);
     const database = drizzle(client, { schema });
     installDbForTests(database as unknown as TestDatabase, () => client.close());
     return database as unknown as TestDatabase;

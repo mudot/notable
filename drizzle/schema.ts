@@ -20,6 +20,7 @@ export const userRoleEnum = pgEnum("user_role", ["user", "admin"]);
 export const taskPriorityEnum = pgEnum("task_priority", ["low", "medium", "high", "urgent"]);
 export const taskStatusEnum = pgEnum("task_status", ["todo", "in_progress", "done"]);
 export const attachmentStatusEnum = pgEnum("attachment_status", ["pending", "confirmed"]);
+export const calendarSyncDirectionEnum = pgEnum("calendar_sync_direction", ["app", "google"]);
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -85,9 +86,17 @@ export const googleCalendarConnections = pgTable("google_calendar_connections", 
   refreshTokenCiphertext: text("refreshTokenCiphertext").notNull(),
   expiresAt: timestamp("expiresAt", { withTimezone: true, mode: "date" }).notNull(),
   scope: varchar("scope", { length: 512 }).notNull(),
+  syncToken: text("syncToken"),
+  channelId: varchar("channelId", { length: 255 }),
+  resourceId: varchar("resourceId", { length: 512 }),
+  channelExpiresAt: timestamp("channelExpiresAt", { withTimezone: true, mode: "date" }),
+  channelTokenHash: varchar("channelTokenHash", { length: 64 }),
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
-}, table => ({ userUnique: uniqueIndex("google_calendar_connections_user_unique").on(table.userId) }));
+}, table => ({
+  userUnique: uniqueIndex("google_calendar_connections_user_unique").on(table.userId),
+  channelUnique: uniqueIndex("google_calendar_connections_channel_unique").on(table.channelId),
+}));
 
 export const taskCalendarEvents = pgTable("task_calendar_events", {
   id: serial("id").primaryKey(),
@@ -98,10 +107,13 @@ export const taskCalendarEvents = pgTable("task_calendar_events", {
   syncedDescription: text("syncedDescription"),
   syncedStartAt: timestamp("syncedStartAt", { withTimezone: true, mode: "date" }).notNull(),
   syncedEndAt: timestamp("syncedEndAt", { withTimezone: true, mode: "date" }).notNull(),
+  lastSyncedAt: timestamp("lastSyncedAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  syncDirection: calendarSyncDirectionEnum("syncDirection").default("app").notNull(),
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
 }, table => ({
   userTaskUnique: uniqueIndex("task_calendar_events_user_task_unique").on(table.userId, table.taskId),
+  userEventUnique: uniqueIndex("task_calendar_events_user_event_unique").on(table.userId, table.eventId),
   ownerIdx: index("task_calendar_events_user_id_idx").on(table.userId),
 }));
 

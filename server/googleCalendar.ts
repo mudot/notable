@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 export const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events";
-export const GOOGLE_CALENDAR_READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+export const GOOGLE_CALENDAR_READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly";
 export const GOOGLE_CALENDAR_SCOPES = [GOOGLE_CALENDAR_SCOPE, GOOGLE_CALENDAR_READONLY_SCOPE] as const;
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -199,6 +199,7 @@ export async function withGoogleTokenRefresh<T>(input: {
   refresh: () => Promise<{ accessToken: string; expiresIn: number }>;
   request: (accessToken: string) => Promise<Response>;
   onRefresh?: (token: { accessToken: string; expiresIn: number }) => Promise<void> | void;
+  acceptedStatuses?: number[];
 }) {
   let token = input.accessToken;
   let response = await input.request(token);
@@ -219,7 +220,7 @@ export async function withGoogleTokenRefresh<T>(input: {
   if (response.status === 403) {
     throw new GoogleCalendarError("O Google não concedeu permissão para alterar eventos. Reconecte o calendário e aceite o acesso aos eventos.", "PERMISSION");
   }
-  if (!response.ok) {
+  if (!response.ok && !input.acceptedStatuses?.includes(response.status)) {
     throw new GoogleCalendarError("O Google Calendar não concluiu a operação. Tente novamente.", "REMOTE");
   }
   return { response, accessToken: token };
