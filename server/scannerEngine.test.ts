@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extractScannerPaper, mapEditorCornersToPixels, renderScannerFilter, type ScannerCorners } from "../client/src/lib/scannerEngine";
+import { detectScannerCorners, extractScannerPaper, isValidScannerCorners, mapEditorCornersToPixels, renderScannerFilter, type ScannerCorners } from "../client/src/lib/scannerEngine";
 
 const filterMock = vi.hoisted(() => vi.fn((canvas: HTMLCanvasElement, filter: "text" | "bw") => { (canvas as unknown as { selected: string }).selected = filter; return canvas; }));
 const extractMock = vi.hoisted(() => vi.fn());
-vi.mock("jscanify/client", () => ({ default: class { extractPaper(...args: unknown[]) { return extractMock(...args); } findPaperContour() { return null; } getCornerPoints() { return null; } } }));
+const cornerMock = vi.hoisted(() => vi.fn());
+const contourMock = vi.hoisted(() => vi.fn());
+vi.mock("jscanify/client", () => ({ default: class { extractPaper(...args: unknown[]) { return extractMock(...args); } findPaperContour() { return contourMock(); } getCornerPoints() { return cornerMock(); } } }));
 vi.mock("@jg-stevan/scanner-core/image-processor", () => ({ applyFilterToCanvas: filterMock }));
 
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
@@ -18,6 +20,16 @@ describe("Scanner engine helpers", () => {
   });
   it("maps SVG editor coordinates into source canvas pixels", () => {
     expect(mapEditorCornersToPixels(corners, 10, 10, 200, 100)).toEqual({ topLeftCorner: { x: 20, y: 20 }, topRightCorner: { x: 180, y: 20 }, bottomRightCorner: { x: 180, y: 80 }, bottomLeftCorner: { x: 20, y: 80 } });
+  });
+  it("rejects incomplete or non-finite detected corners and skips the SVG/warp path", async () => {
+    const incomplete = { ...corners, bottomRightCorner: undefined };
+    expect(isValidScannerCorners(incomplete)).toBe(false);
+    expect(() => mapEditorCornersToPixels(incomplete as unknown as ScannerCorners, 10, 10, 200, 100)).toThrow(/quatro cantos/i);
+    vi.stubGlobal("window", { cv: { Mat: class {}, imread: () => ({ delete: vi.fn() }) } });
+    contourMock.mockReturnValue({ contour: true });
+    cornerMock.mockReturnValue(incomplete);
+    await expect(detectScannerCorners({ width: 20, height: 20 } as HTMLCanvasElement)).resolves.toBeNull();
+    expect(extractMock).not.toHaveBeenCalled();
   });
   it("applies scanner-core text/bw presets to a fresh target canvas", async () => {
     const context = { clearRect: vi.fn(), drawImage: vi.fn(), getImageData: vi.fn(), putImageData: vi.fn() };

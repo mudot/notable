@@ -2,6 +2,17 @@ import type { ScanFilter } from "./scannerFilters";
 
 export type Point = { x: number; y: number };
 export type ScannerCorners = { topLeftCorner: Point; topRightCorner: Point; bottomRightCorner: Point; bottomLeftCorner: Point };
+const cornerNames = ["topLeftCorner", "topRightCorner", "bottomRightCorner", "bottomLeftCorner"] as const;
+export function isValidScannerCorners(value: unknown): value is ScannerCorners {
+  if (!value || typeof value !== "object") return false;
+  const corners = value as Record<string, unknown>;
+  return cornerNames.every(name => {
+    const point = corners[name];
+    if (!point || typeof point !== "object") return false;
+    const { x, y } = point as Record<string, unknown>;
+    return typeof x === "number" && Number.isFinite(x) && typeof y === "number" && Number.isFinite(y);
+  });
+}
 type Jscanifier = { findPaperContour(image: unknown): unknown; getCornerPoints(contour: unknown, image?: unknown): ScannerCorners; extractPaper(image: HTMLCanvasElement, width: number, height: number, corners: ScannerCorners): HTMLCanvasElement | null };
 type ScannerCore = { applyFilterToCanvas(canvas: HTMLCanvasElement, filter: "text" | "bw"): HTMLCanvasElement };
 
@@ -50,17 +61,23 @@ export async function detectScannerCorners(canvas: HTMLCanvasElement): Promise<S
     const image = cv.imread(canvas);
     try {
       const contour = scanner.findPaperContour(image);
-      return contour ? scanner.getCornerPoints(contour, image) : null;
+      if (!contour) return null;
+      const detected = scanner.getCornerPoints(contour, image);
+      return isValidScannerCorners(detected) ? detected : null;
     } finally { (image as { delete?: () => void })?.delete?.(); }
   } catch { return null; }
 }
 
 export function mapEditorCornersToPixels(corners: ScannerCorners, viewWidth: number, viewHeight: number, pixelWidth: number, pixelHeight: number): ScannerCorners {
+  if (!isValidScannerCorners(corners)) throw new Error("Os quatro cantos do documento não estão prontos. Reposicione a imagem e tente novamente.");
+  if (![viewWidth, viewHeight, pixelWidth, pixelHeight].every(value => Number.isFinite(value) && value > 0)) throw new Error("As dimensões da imagem ainda não estão disponíveis.");
   const scaleX = pixelWidth / viewWidth, scaleY = pixelHeight / viewHeight;
   return Object.fromEntries(Object.entries(corners).map(([key, point]) => [key, { x: Math.round(point.x * scaleX), y: Math.round(point.y * scaleY) }])) as ScannerCorners;
 }
 
 export async function extractScannerPaper(source: HTMLCanvasElement, corners: ScannerCorners): Promise<HTMLCanvasElement> {
+  if (!isValidScannerCorners(corners)) throw new Error("Os quatro cantos do documento não estão prontos.");
+  if (!source.width || !source.height) throw new Error("A imagem original ainda não tem dimensões válidas.");
   const scanner = await loadScannerEngine();
   const width = Math.max(1, Math.round(Math.hypot(corners.topRightCorner.x - corners.topLeftCorner.x, corners.topRightCorner.y - corners.topLeftCorner.y)));
   const height = Math.max(1, Math.round(Math.hypot(corners.bottomLeftCorner.x - corners.topLeftCorner.x, corners.bottomLeftCorner.y - corners.topLeftCorner.y)));
