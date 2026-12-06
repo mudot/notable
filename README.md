@@ -65,11 +65,13 @@ O sync de entrada usa `syncToken` incremental, com reconstrução completa autom
 
 O webhook público é `POST /api/calendar/webhook`. Cada canal é registrado com token aleatório e somente seu SHA-256 é armazenado; a rota confere `X-Goog-Channel-Id`, `X-Goog-Resource-ID`, expiração e `X-Goog-Channel-Token` em tempo constante, responde HTTP 200 rapidamente e dispara a sincronização incremental em background. Configure `GOOGLE_CALENDAR_WEBHOOK_URL` com HTTPS público; se não informado, o backend deriva `/api/calendar/webhook` do domínio em `GOOGLE_REDIRECT_URI`.
 
-### Renovação dos canais Google no Render
+### Renovação dos canais Google via GitHub Actions
 
-Configure um **Render Cron Job** diário com este repositório e branch após a publicação aprovada do código. Use o comando de build `pnpm install --frozen-lockfile --prod=false` e o comando de execução `pnpm calendar:renew-watch` (equivalente a `pnpm exec tsx scripts/renew-google-calendar-watch.ts`). Compartilhe com o Cron Job os mesmos valores do serviço web para `SUPABASE_DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `GOOGLE_CALENDAR_WEBHOOK_URL` (se configurada) e `MANUS_JWT_SECRET`; este último precisa ser idêntico para descriptografar os refresh tokens existentes. O script só renova canais ausentes ou que expiram nas próximas 48 horas. O setup é manual no Render; este repositório não aplica configuração externa nem deploy automaticamente.
+O workflow `.github/workflows/renew-calendar-watch.yml` executa diariamente às **03:00 UTC** e também pode ser iniciado manualmente na aba **Actions** do GitHub (`Renew Google Calendar watches` → **Run workflow**). Ele instala as dependências com lockfile congelado e executa `pnpm tsx scripts/renew-google-calendar-watch.ts`; o script só renova canais ausentes ou que expiram nas próximas 48 horas.
 
-A migração aditiva `drizzle/postgres/0002_google_calendar_bidirectional.sql` amplia as tabelas Calendar já existentes. Aplique-a somente pelo fluxo de migração do ambiente DEV após revisão; esta tarefa não acessa nem migra produção.
+Antes de habilitar o workflow, configure em **Settings → Secrets and variables → Actions** os seguintes repository secrets, usando os mesmos valores do serviço backend: `SUPABASE_DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` e `MANUS_JWT_SECRET`. O segredo `MANUS_JWT_SECRET` deve ser exatamente o mesmo usado pelo backend, pois é necessário para descriptografar os refresh tokens do Google já armazenados. Configure também `GOOGLE_CALENDAR_WEBHOOK_URL` se o webhook público não puder ser derivado do domínio em `GOOGLE_REDIRECT_URI`; sem esse secret o workflow usa a derivação automática do backend. Não coloque credenciais diretamente no arquivo YAML.
+
+A migration aditiva `drizzle/postgres/0002_google_calendar_bidirectional.sql` amplia as tabelas Calendar existentes e está registrada no histórico do Drizzle do Supabase de produção.
 
 A exportação `.ics` das tarefas com data e hora é um fallback local e **não exige OAuth**. A duração padrão exportada é de 30 minutos.
 
@@ -92,7 +94,6 @@ Start with the Webdev skill's default-template guide. Platform login, storage, p
 `server/_core/publicConfig.ts` exposes only named public runtime values. Private keys stay server-side. The platform serves managed `/manus-storage/` assets; the application does not register a second proxy.
 
 Platform configuration is readable and editable through `webdev.config`. Default settings are initial values, not enforced constraints. The agent may modify the files, commands and configuration or follow the flexible guide for another stack.
-
 
 ## Tarefas Recorrentes
 
