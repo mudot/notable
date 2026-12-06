@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode, PointerEvent } from "react";
+import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
 import { isValidScannerCorners, mapDisplayedPointToPixels, type ScannerCorners } from "@/lib/scannerEngine";
 
 const names = ["topLeftCorner", "topRightCorner", "bottomRightCorner", "bottomLeftCorner"] as const;
@@ -66,16 +66,37 @@ export default function ScannerCornerEditor({
     const element = viewportRef.current;
     if (!element) return;
     const handleWheel = (event: WheelEvent) => {
-      event.preventDefault();
+      if (event.cancelable) event.preventDefault();
       event.stopPropagation();
       const nextScale = Math.max(0.05, Math.min(3, scale * Math.exp(-event.deltaY * 0.001)));
       onZoomChange(nextScale);
     };
-    element.addEventListener("wheel", handleWheel, { passive: false });
-    return () => element.removeEventListener("wheel", handleWheel);
+    element.addEventListener("wheel", handleWheel, { passive: false, capture: true });
+    return () => element.removeEventListener("wheel", handleWheel, true);
   }, [scale, onZoomChange]);
 
-  const pointFromEvent = (event: PointerEvent<SVGSVGElement>) => {
+  useEffect(() => {
+    const handlePointerMove = (event: globalThis.PointerEvent) => {
+      const drag = panDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      setPan({ x: drag.panX + event.clientX - drag.clientX, y: drag.panY + event.clientY - drag.clientY });
+    };
+    const finishPointer = (event: globalThis.PointerEvent) => {
+      if (panDragRef.current?.pointerId !== event.pointerId) return;
+      panDragRef.current = null;
+      setIsPanning(false);
+    };
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("pointerup", finishPointer);
+    window.addEventListener("pointercancel", finishPointer);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", finishPointer);
+      window.removeEventListener("pointercancel", finishPointer);
+    };
+  }, []);
+
+  const pointFromEvent = (event: ReactPointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     if (!box.width || !box.height) return null;
     return mapDisplayedPointToPixels(
@@ -83,12 +104,12 @@ export default function ScannerCornerEditor({
       box.width, box.height, width, height,
     );
   };
-  const moveCorner = (event: PointerEvent<SVGSVGElement>) => {
+  const moveCorner = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (!active || !pointsReady) return;
     const point = pointFromEvent(event);
     if (point) onChange({ ...corners, [active]: point });
   };
-  const startPan = (event: PointerEvent<HTMLDivElement>) => {
+  const startPan = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
     panDragRef.current = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, panX: pan.x, panY: pan.y };
@@ -96,35 +117,14 @@ export default function ScannerCornerEditor({
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
-      panDragRef.current = null;
-      setIsPanning(false);
+      // O listener global de pointer continua como fallback se a captura não for suportada.
     }
-  };
-  const movePan = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = panDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    setPan({ x: drag.panX + event.clientX - drag.clientX, y: drag.panY + event.clientY - drag.clientY });
-  };
-  const stopPan = (event: PointerEvent<HTMLDivElement>) => {
-    if (panDragRef.current?.pointerId === event.pointerId) {
-      panDragRef.current = null;
-      setIsPanning(false);
-    }
-  };
-  const losePanCapture = (event: PointerEvent<HTMLDivElement>) => {
-    if (panDragRef.current?.pointerId !== event.pointerId) return;
-    panDragRef.current = null;
-    setIsPanning(false);
   };
 
   return <div
     ref={viewportRef}
     onPointerDown={startPan}
-    onPointerMove={movePan}
-    onPointerUp={stopPan}
-    onPointerCancel={stopPan}
-    onLostPointerCapture={losePanCapture}
-    style={{ width: "100%", height: "60vh", minHeight: 300, maxHeight: "60vh", overflow: "hidden", position: "relative", touchAction: "none", borderRadius: 8, background: "#111", cursor: isPanning ? "grabbing" : "grab" }}
+    style={{ width: "100%", height: "60vh", minHeight: 300, maxHeight: "60vh", overflow: "hidden", overscrollBehavior: "none", position: "relative", touchAction: "none", borderRadius: 8, background: "#111", cursor: isPanning ? "grabbing" : "grab" }}
     aria-label="Viewport de recorte: arraste para mover e use a roda do mouse para zoom"
   >
     <div style={{ position: "absolute", left: "50%", top: "50%", width, height, transform: `translate(-50%, -50%) translate(${pan.x}px, ${pan.y}px) scale(${scale})`, transformOrigin: "center center", lineHeight: 0 }}>

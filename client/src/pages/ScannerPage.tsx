@@ -330,24 +330,14 @@ export default function ScannerPage() {
         <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}><FileImage /> Escolher imagem</Button>
         {image && <>
           <label htmlFor="scanner-title" style={{ display: "grid", gap: 6, maxWidth: 480, marginTop: 16 }}>
-            <span>Nome do arquivo</span>
-            <input id="scanner-title" type="text" required maxLength={255} value={scanTitle} onChange={event => setScanTitle(event.target.value)} placeholder="Ex.: recibo de dezembro" />
+            <span>Nome do documento:</span>
+            <span style={{ position: "relative", display: "block" }}>
+              <input id="scanner-title" type="text" required maxLength={255} value={scanTitle} onChange={event => setScanTitle(event.target.value)} placeholder="Ex.: recibo de dezembro" className="h-11 w-full rounded-md border border-input bg-background px-3 py-2 pr-10 text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+              <Pencil size={16} aria-hidden="true" style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", color: "var(--muted-foreground)", pointerEvents: "none" }} />
+            </span>
           </label>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
-              {!finalized && <label htmlFor="scanner-zoom" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span>Zoom</span>
-                <select id="scanner-zoom" value={zoom} onChange={event => setZoom(event.target.value as ScannerZoom)}>
-                  <option value="fit">Ajustar</option>
-                  <option value="custom">Personalizado</option>
-                  <option value="10">10%</option>
-                  <option value="20">20%</option>
-                  <option value="50">50%</option>
-                  <option value="70">70%</option>
-                  <option value="100">100%</option>
-                  <option value="120">120%</option>
-                  <option value="150">150%</option>
-                </select>
-              </label>}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", margin: "16px 0" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               {(["original", "gray", "text", "bw", "contrast"] as ScanFilter[]).map(value => (
                 <Button key={value} disabled={busy} variant={filter === value ? "default" : "outline"} onClick={() => {
                   filterRef.current = value;
@@ -365,8 +355,25 @@ export default function ScannerPage() {
                   {({ original: "Original", gray: "Cinza", text: "Documento", bw: "P&B adaptativo", contrast: "Contraste/Nitidez" })[value]}
                 </Button>
               ))}
-              {!finalized && corners && <Button disabled={busy} onClick={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)} style={{ minHeight: 48, paddingInline: 20, fontSize: 16, fontWeight: 600 }}><Check size={20} /> Confirmar recorte</Button>}
             </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" }}>
+              {!finalized && <label htmlFor="scanner-zoom" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Zoom</span>
+                <select id="scanner-zoom" value={zoom} onChange={event => setZoom(event.target.value as ScannerZoom)}>
+                  <option value="fit">Ajustar</option>
+                  <option value="custom">Personalizado</option>
+                  <option value="10">10%</option>
+                  <option value="20">20%</option>
+                  <option value="50">50%</option>
+                  <option value="70">70%</option>
+                  <option value="100">100%</option>
+                  <option value="120">120%</option>
+                  <option value="150">150%</option>
+                </select>
+              </label>}
+              {!finalized && corners && <Button disabled={busy} onClick={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)} style={{ minHeight: 50, paddingInline: 20, fontSize: 16, fontWeight: 600, whiteSpace: "nowrap" }}><Check size={20} /> Confirmar Recorte</Button>}
+            </div>
+          </div>
           {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} zoom={zoom} customScale={customScale} onZoomChange={scale => { setCustomScale(scale); setZoom("custom"); }} onChange={setCorners}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "100%" }} /></ScannerCornerEditor> : finalized && finalSourceCanvas ? <ScannerFinalAdjuster source={finalSourceCanvas} onCanvasChange={onFinalCanvasChange} /> : !finalized ? <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} /> : null}
           {finalized ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
