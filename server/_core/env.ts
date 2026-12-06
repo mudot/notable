@@ -4,7 +4,7 @@ export const ENV = {
   get supabaseUrl() { return process.env.SUPABASE_URL ?? ""; },
   get supabaseAnonKey() { return process.env.SUPABASE_ANON_KEY ?? ""; },
   get supabaseServiceRoleKey() { return process.env.SUPABASE_SERVICE_ROLE_KEY ?? ""; },
-  get supabaseJwtSecret() { return process.env.SUPABASE_JWT_SECRET ?? ""; },
+  get googleOAuthStateSecret() { return process.env.GOOGLE_OAUTH_STATE_SECRET ?? ""; },
   // Preserve the legacy hint when supplied; otherwise roles remain application data.
   get ownerOpenId() { return process.env.OWNER_OPEN_ID ?? ""; },
   get isProduction() { return process.env.NODE_ENV === "production"; },

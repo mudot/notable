@@ -13,8 +13,10 @@ const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: "lax" as const,
 const GOOGLE_OAUTH_STATE_ISSUER = "notable-google-calendar";
 const GOOGLE_OAUTH_STATE_AUDIENCE = "google-calendar-callback";
 function stateKey() {
-  if (!ENV.supabaseJwtSecret) throw new Error("Supabase JWT secret is not configured");
-  return new TextEncoder().encode(ENV.supabaseJwtSecret);
+  if (Buffer.byteLength(ENV.googleOAuthStateSecret, "utf8") < 32) {
+    throw new Error("Google OAuth state secret must contain at least 32 bytes");
+  }
+  return new TextEncoder().encode(ENV.googleOAuthStateSecret);
 }
 export async function createGoogleOAuthStateTicket(state: string, openId: string) {
   return new SignJWT({ state, sub: openId })

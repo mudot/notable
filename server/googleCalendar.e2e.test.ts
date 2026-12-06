@@ -53,10 +53,10 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
   }
 
   beforeAll(async () => {
-    for (const key of ["MANUS_JWT_SECRET", "SUPABASE_JWT_SECRET", "SUPABASE_URL", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
+    for (const key of ["MANUS_JWT_SECRET", "GOOGLE_OAUTH_STATE_SECRET", "SUPABASE_URL", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
     // Existing Calendar token-at-rest encryption still derives its key from this legacy-named secret.
     process.env.MANUS_JWT_SECRET = TEST_SECRET;
-    process.env.SUPABASE_JWT_SECRET = TEST_SECRET;
+    process.env.GOOGLE_OAUTH_STATE_SECRET = "e2e-only-google-oauth-state-secret-32chars";
     process.env.SUPABASE_URL = "https://e2e.supabase.co";
     process.env.GOOGLE_CALENDAR_CLIENT_ID = "e2e-client";
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "e2e-secret";
