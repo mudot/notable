@@ -44,14 +44,12 @@ export async function createContext(
         user = null;
       } else {
         const cause = error instanceof Error && error.cause instanceof Error ? error.cause : null;
-        console.error("[auth-context] failed to resolve authenticated user", {
-          errorType: error instanceof Error ? error.name : typeof error,
-          message: sanitizeAuthContextDiagnostic(error instanceof Error ? error.message : error),
-          stack: sanitizeAuthContextDiagnostic(error instanceof Error ? error.stack : null),
-          causeType: cause?.name ?? null,
-          causeMessage: sanitizeAuthContextDiagnostic(cause?.message),
-          causeStack: sanitizeAuthContextDiagnostic(cause?.stack),
-        });
+        const message = sanitizeAuthContextDiagnostic(error instanceof Error ? error.message : error) ?? "Unknown error";
+        const stackFirstLine = error instanceof Error && error.stack
+          ? sanitizeAuthContextDiagnostic(error.stack.split("\n", 1)[0])
+          : null;
+        const causeMessage = sanitizeAuthContextDiagnostic(cause?.message);
+        console.error(`[auth-context] failed: message=${message}; stack=${stackFirstLine ?? "unavailable"}; cause=${causeMessage ?? "none"}`);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Não foi possível carregar os dados da conta.",

@@ -45,10 +45,9 @@ describe("tRPC context authentication", () => {
       message: "Não foi possível carregar os dados da conta.",
     } satisfies Partial<TRPCError>);
 
-    expect(log).toHaveBeenCalledWith("[auth-context] failed to resolve authenticated user", expect.objectContaining({
-      message: "fetch failed for Bearer [REDACTED]",
-      stack: expect.stringContaining("at authenticateRequest (server/_core/sdk.ts:24:30)"),
-    }));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(
+      "[auth-context] failed: message=fetch failed for Bearer [REDACTED]; stack=Error: fetch failed for Bearer [REDACTED]; cause=none",
+    ));
     expect(JSON.stringify(log.mock.calls)).not.toContain(accessToken);
   });
 });

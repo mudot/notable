@@ -18,11 +18,20 @@ function sanitizeAuthDiagnostic(value: unknown): string | null {
     .slice(0, 300);
 }
 
+let authEnvCheckLogged = false;
+
 class SDKServer {
   async authenticateRequest(req: Request): Promise<User> {
     const authorization = req.headers.authorization;
     if (!authorization?.startsWith("Bearer ")) throw ForbiddenError("Missing bearer token");
     const token = authorization.slice(7).trim();
+    if (!authEnvCheckLogged) {
+      console.log("Env check:", {
+        url: Boolean(process.env.SUPABASE_URL),
+        key: Boolean(process.env.SUPABASE_ANON_KEY),
+      });
+      authEnvCheckLogged = true;
+    }
     if (!token || !ENV.supabaseUrl || !ENV.supabaseAnonKey) {
       throw ForbiddenError("Supabase authentication is not configured");
     }
