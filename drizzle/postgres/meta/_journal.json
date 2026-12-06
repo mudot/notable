@@ -36,6 +36,13 @@
       "when": 1796592720779,
       "tag": "0004_team_tasks",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796593887691,
+      "tag": "0005_team_communication",
+      "breakpoints": true
     }
   ]
 }

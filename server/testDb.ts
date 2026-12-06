@@ -19,6 +19,8 @@ export async function createPgliteTestDb(): Promise<TestDatabase> {
     await client.exec(teamsMigration.replace(/--> statement-breakpoint/g, ""));
     const teamTasksMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0004_team_tasks.sql"), "utf8");
     await client.exec(teamTasksMigration.replace(/--> statement-breakpoint/g, ""));
+    const teamCommunicationMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0005_team_communication.sql"), "utf8");
+    await client.exec(teamCommunicationMigration.replace(/--> statement-breakpoint/g, ""));
     const database = drizzle(client, { schema });
     installDbForTests(database as unknown as TestDatabase, () => client.close());
     return database as unknown as TestDatabase;

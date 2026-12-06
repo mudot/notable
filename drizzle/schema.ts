@@ -23,6 +23,7 @@ export const taskStatusEnum = pgEnum("task_status", ["todo", "in_progress", "don
 export const attachmentStatusEnum = pgEnum("attachment_status", ["pending", "confirmed"]);
 export const calendarSyncDirectionEnum = pgEnum("calendar_sync_direction", ["app", "google"]);
 export const teamRoleEnum = pgEnum("team_role", ["owner", "admin", "member"]);
+export const teamFeedTypeEnum = pgEnum("team_feed_type", ["message", "poll", "system"]);
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -70,6 +71,55 @@ export const teamTasks = pgTable("team_tasks", {
   assigneeIdx: index("team_tasks_assignee_id_idx").on(table.assigneeId),
   dueIdx: index("team_tasks_due_date_idx").on(table.dueDate),
 }));
+
+export const teamPolls = pgTable("team_polls", {
+  id: serial("id").primaryKey(),
+  teamId: integer("teamId").notNull().references(() => teams.id, { onDelete: "cascade" }),
+  question: varchar("question", { length: 500 }).notNull(),
+  createdById: integer("createdById").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({ teamIdx: index("team_polls_team_created_idx").on(table.teamId, table.createdAt) }));
+
+export const teamPollOptions = pgTable("team_poll_options", {
+  id: serial("id").primaryKey(),
+  pollId: integer("pollId").notNull().references(() => teamPolls.id, { onDelete: "cascade" }),
+  text: varchar("text", { length: 200 }).notNull(),
+  votesCount: integer("votesCount").default(0).notNull(),
+}, table => ({
+  pollIdx: index("team_poll_options_poll_id_idx").on(table.pollId),
+}));
+
+export const teamPollVotes = pgTable("team_poll_votes", {
+  id: serial("id").primaryKey(),
+  pollId: integer("pollId").notNull().references(() => teamPolls.id, { onDelete: "cascade" }),
+  optionId: integer("optionId").notNull().references(() => teamPollOptions.id, { onDelete: "cascade" }),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({
+  oneVotePerUser: uniqueIndex("team_poll_votes_poll_user_unique").on(table.pollId, table.userId),
+  optionIdx: index("team_poll_votes_option_id_idx").on(table.optionId),
+}));
+
+export const teamFeed = pgTable("team_feed", {
+  id: serial("id").primaryKey(),
+  teamId: integer("teamId").notNull().references(() => teams.id, { onDelete: "cascade" }),
+  authorId: integer("authorId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  content: text("content").notNull(),
+  type: teamFeedTypeEnum("type").default("message").notNull(),
+  pollId: integer("pollId").references(() => teamPolls.id, { onDelete: "cascade" }),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({
+  teamCreatedIdx: index("team_feed_team_created_idx").on(table.teamId, table.createdAt),
+  pollUnique: uniqueIndex("team_feed_poll_id_unique").on(table.pollId),
+}));
+
+export const teamTaskComments = pgTable("team_task_comments", {
+  id: serial("id").primaryKey(),
+  taskId: integer("taskId").notNull().references(() => teamTasks.id, { onDelete: "cascade" }),
+  authorId: integer("authorId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  content: text("content").notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({ taskCreatedIdx: index("team_task_comments_task_created_idx").on(table.taskId, table.createdAt) }));
 
 export const categories = pgTable("categories", {
   id: serial("id").primaryKey(),
@@ -186,6 +236,11 @@ export const usersRelations = relations(users, ({ many }) => ({ tasks: many(task
 export const teamsRelations = relations(teams, ({ one, many }) => ({ owner: one(users, { fields: [teams.ownerId], references: [users.id] }), members: many(teamMembers) }));
 export const teamMembersRelations = relations(teamMembers, ({ one }) => ({ team: one(teams, { fields: [teamMembers.teamId], references: [teams.id] }), user: one(users, { fields: [teamMembers.userId], references: [users.id] }) }));
 export const teamTasksRelations = relations(teamTasks, ({ one }) => ({ team: one(teams, { fields: [teamTasks.teamId], references: [teams.id] }), assignee: one(users, { fields: [teamTasks.assigneeId], references: [users.id], relationName: "teamTaskAssignee" }), creator: one(users, { fields: [teamTasks.createdById], references: [users.id], relationName: "teamTaskCreator" }) }));
+export const teamPollsRelations = relations(teamPolls, ({ one, many }) => ({ team: one(teams, { fields: [teamPolls.teamId], references: [teams.id] }), creator: one(users, { fields: [teamPolls.createdById], references: [users.id] }), options: many(teamPollOptions), votes: many(teamPollVotes) }));
+export const teamPollOptionsRelations = relations(teamPollOptions, ({ one, many }) => ({ poll: one(teamPolls, { fields: [teamPollOptions.pollId], references: [teamPolls.id] }), votes: many(teamPollVotes) }));
+export const teamPollVotesRelations = relations(teamPollVotes, ({ one }) => ({ poll: one(teamPolls, { fields: [teamPollVotes.pollId], references: [teamPolls.id] }), option: one(teamPollOptions, { fields: [teamPollVotes.optionId], references: [teamPollOptions.id] }), user: one(users, { fields: [teamPollVotes.userId], references: [users.id] }) }));
+export const teamFeedRelations = relations(teamFeed, ({ one }) => ({ team: one(teams, { fields: [teamFeed.teamId], references: [teams.id] }), author: one(users, { fields: [teamFeed.authorId], references: [users.id] }), poll: one(teamPolls, { fields: [teamFeed.pollId], references: [teamPolls.id] }) }));
+export const teamTaskCommentsRelations = relations(teamTaskComments, ({ one }) => ({ task: one(teamTasks, { fields: [teamTaskComments.taskId], references: [teamTasks.id] }), author: one(users, { fields: [teamTaskComments.authorId], references: [users.id] }) }));
 export const tasksRelations = relations(tasks, ({ one, many }) => ({ user: one(users, { fields: [tasks.userId], references: [users.id] }), category: one(categories, { fields: [tasks.categoryId], references: [categories.id] }), subtasks: many(subtasks), attachments: many(taskAttachments) }));
 export const categoriesRelations = relations(categories, ({ one, many }) => ({ user: one(users, { fields: [categories.userId], references: [users.id] }), tasks: many(tasks), taskTemplates: many(taskTemplates) }));
 export const subtasksRelations = relations(subtasks, ({ one }) => ({ user: one(users, { fields: [subtasks.userId], references: [users.id] }), task: one(tasks, { fields: [subtasks.taskId], references: [tasks.id] }) }));
@@ -199,6 +254,11 @@ export type InsertUser = typeof users.$inferInsert;
 export type Team = typeof teams.$inferSelect;
 export type TeamMember = typeof teamMembers.$inferSelect;
 export type TeamTask = typeof teamTasks.$inferSelect;
+export type TeamFeedPost = typeof teamFeed.$inferSelect;
+export type TeamPoll = typeof teamPolls.$inferSelect;
+export type TeamPollOption = typeof teamPollOptions.$inferSelect;
+export type TeamPollVote = typeof teamPollVotes.$inferSelect;
+export type TeamTaskComment = typeof teamTaskComments.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type Category = typeof categories.$inferSelect;
 export type Subtask = typeof subtasks.$inferSelect;

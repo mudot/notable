@@ -60,3 +60,11 @@
 - [x] **UI de tarefas colaborativas:** na tela do Grupo, ordenar as abas Tarefas, Enquetes, Mural, Membros; abrir na aba Tarefas; aumentar os botões de ação primária, incluindo “Convidar Membro” e “Nova Tarefa”; adicionar formulário/modal de criação e exibir tarefas em lista ou Kanban com responsável (avatar/nome), data de vencimento e tag vermelha para prioridade Urgente.
 - [x] **Compartilhamento de tarefa pessoal:** adicionar “Compartilhar com Grupo” ao menu contextual da tarefa pessoal, permitindo selecionar um grupo em que o usuário participa e compartilhar a cópia.
 - [x] **Testes e validação da Fase 2:** testar isolamento entre grupos e compartilhamento de tarefa pessoal; executar `pnpm check`, `pnpm build` e `pnpm test`; não aplicar migração em produção nem fazer deploy sem autorização específica. Evidência: `pnpm check`, `pnpm build` e `pnpm test` concluídos; 148 testes passaram em 21 arquivos.
+
+## Módulo Grupos — Fase 3: Comunicação
+
+- [x] **Modelo e migration da comunicação:** criadas as cinco tabelas de feed, enquetes, votos e comentários, FKs/índices, unicidade de voto por usuário/enquete, migration PostgreSQL `0005_team_communication` e bootstrap PGlite.
+- [x] **Mural, enquetes e votação no tRPC:** implementados `team.feed.list/post` e `team.polls.create/vote`; enquete publicada automaticamente no mural; membership, pertencimento da opção à enquete e voto único validados.
+- [x] **Comentários tRPC:** implementados `team.tasks.comments.list/add` com validação de membership e associação correta da tarefa ao grupo.
+- [x] **UI de comunicação nos Grupos:** mural com postagem, autor e enquetes votáveis; aba Enquetes com resultados; modal de comentários nas tarefas.
+- [x] **Segurança, testes e validação da Fase 3:** PGlite/tRPC cobre privacidade do mural, associação e voto único, opção cruzada e comentários. `pnpm check`, `pnpm build` e `pnpm test` passaram (151 testes em 22 arquivos); `git diff --check` passou. Migration de produção ainda não aplicada; sem deploy.

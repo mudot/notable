@@ -15,6 +15,7 @@ import { normalizeRecurrenceRule, nextInstanceRule, nextRecurrenceDate, type Tas
 import { scanService } from "./scanService";
 import { createTeam, inviteTeamMember, listTeamMembers, listTeams, removeTeamMember } from "./teamService";
 import { createTeamTask, deleteTeamTask, listTeamTasks, sharePersonalTask, updateTeamTask } from "./teamTaskService";
+import { addTeamTaskComment, createTeamPoll, listTeamFeed, listTeamPolls, listTeamTaskComments, postTeamMessage, voteInTeamPoll } from "./teamCommunicationService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -145,6 +146,23 @@ export const appRouter = router({
       .query(({ ctx, input }) => listTeamMembers(ctx.user.id, input.teamId)),
     removeMember: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), userId: z.number().int().positive().optional() }))
       .mutation(({ ctx, input }) => removeTeamMember(ctx.user.id, input.teamId, input.userId)),
+    feed: router({
+      list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() }))
+        .query(({ ctx, input }) => listTeamFeed(ctx.user.id, input.teamId)),
+      post: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), content: z.string().trim().min(1, "Escreva uma mensagem.").max(5000) }))
+        .mutation(({ ctx, input }) => postTeamMessage(ctx.user.id, input.teamId, input.content)),
+    }),
+    polls: router({
+      list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() }))
+        .query(({ ctx, input }) => listTeamPolls(ctx.user.id, input.teamId)),
+      create: protectedProcedure.input(z.object({
+        teamId: z.number().int().positive(),
+        question: z.string().trim().min(1, "Escreva uma pergunta.").max(500),
+        options: z.array(z.string().trim().min(1).max(200)).min(2).max(10),
+      })).mutation(({ ctx, input }) => createTeamPoll(ctx.user.id, input)),
+      vote: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), pollId: z.number().int().positive(), optionId: z.number().int().positive() }))
+        .mutation(({ ctx, input }) => voteInTeamPoll(ctx.user.id, input)),
+    }),
     tasks: router({
       list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() }))
         .query(({ ctx, input }) => listTeamTasks(ctx.user.id, input.teamId)),
@@ -167,6 +185,12 @@ export const appRouter = router({
         .mutation(({ ctx, input }) => sharePersonalTask(ctx.user.id, input.teamId, input.taskId)),
       delete: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), id: z.number().int().positive() }))
         .mutation(({ ctx, input }) => deleteTeamTask(ctx.user.id, input.teamId, input.id)),
+      comments: router({
+        list: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive() }))
+          .query(({ ctx, input }) => listTeamTaskComments(ctx.user.id, input.teamId, input.taskId)),
+        add: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive(), content: z.string().trim().min(1, "Escreva um comentário.").max(3000) }))
+          .mutation(({ ctx, input }) => addTeamTaskComment(ctx.user.id, input.teamId, input.taskId, input.content)),
+      }),
     }),
   }),
   auth: router({

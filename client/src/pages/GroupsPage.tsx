@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, CalendarDays, Check, ChevronRight, Crown, LoaderCircle, MessageSquareText, Plus, Shield, Trash2, UserPlus, UsersRound, Vote, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, ChevronRight, Crown, LoaderCircle, MessageCircle, MessageSquareText, Plus, Send, Shield, Trash2, UserPlus, UsersRound, Vote, X } from "lucide-react";
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import { trpc } from "@/lib/trpc";
@@ -9,6 +9,8 @@ type Outputs = inferRouterOutputs<AppRouter>;
 type Group = Outputs["team"]["list"][number];
 type Member = Outputs["team"]["members"][number];
 type TeamTask = Outputs["team"]["tasks"]["list"][number];
+type TeamPoll = Outputs["team"]["polls"]["list"][number];
+type FeedPost = Outputs["team"]["feed"]["list"][number];
 type GroupTab = "members" | "tasks" | "polls" | "wall";
 
 const roleLabel: Record<Group["role"], string> = { owner: "Dono", admin: "Admin", member: "Membro" };
@@ -108,16 +110,18 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
       </div>
     </div>
 
-    <div className="group-tabs" role="tablist" aria-label="Seções do grupo">{tabItems.map(tab => { const Icon = tab.icon; return <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} className={`group-tab ${activeTab === tab.id ? "selected" : ""}`} onClick={() => setActiveTab(tab.id)}><Icon size={15}/>{tab.label}{(tab.id === "polls" || tab.id === "wall") && <span className="group-coming-soon">Em breve</span>}</button>; })}</div>
+    <div className="group-tabs" role="tablist" aria-label="Seções do grupo">{tabItems.map(tab => { const Icon = tab.icon; return <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} className={`group-tab ${activeTab === tab.id ? "selected" : ""}`} onClick={() => setActiveTab(tab.id)}><Icon size={15}/>{tab.label}</button>; })}</div>
 
     {activeTab === "tasks" ? <GroupTasksPanel teamId={group.id} members={members}/>
-      : activeTab === "members" ? <section className="group-members-panel" aria-labelledby="group-members-title">
+      : activeTab === "wall" ? <GroupFeedPanel teamId={group.id}/>
+      : activeTab === "polls" ? <GroupPollsPanel teamId={group.id}/>
+      : <section className="group-members-panel" aria-labelledby="group-members-title">
       <div className="group-section-heading"><div><h2 id="group-members-title">Membros</h2><p>As pessoas que fazem parte deste grupo.</p></div><span className="group-member-count">{members.length}</span></div>
       {membersQuery.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando membros…</div>
         : membersQuery.isError ? <div className="group-inline-error" role="alert">{membersQuery.error.message} <button className="button-quiet" onClick={() => void membersQuery.refetch()}>Tentar novamente</button></div>
           : <div className="group-member-list">{members.map(member => <MemberRow key={member.userId} member={member} canRemove={Boolean(canRemoveOthers && member.role !== "owner")} onRemove={() => { const label = member.name || member.email || "este membro"; if (window.confirm(`Remover ${label} deste grupo?`)) removeMember.mutate({ teamId: group.id, userId: member.userId }); }} removing={removeMember.isPending && removeMember.variables?.userId === member.userId}/>)}</div>}
       {group.role !== "owner" && <button className="group-self-leave" onClick={() => { if (window.confirm("Sair deste grupo? Você precisará ser convidado novamente para voltar.")) removeMember.mutate({ teamId: group.id }); }} disabled={removeMember.isPending}>Sair do grupo</button>}
-    </section> : <section className="group-placeholder" role="tabpanel"><div className="group-placeholder-icon">{activeTab === "polls" ? <Vote size={21}/> : <MessageSquareText size={21}/>}</div><span className="eyebrow">PRÓXIMA FASE</span><h2>{activeTab === "polls" ? "Enquetes" : "Mural do grupo"}</h2><p>{activeTab === "polls" ? "Em breve, vocês poderão criar enquetes e decidir em conjunto." : "Em breve, vocês poderão compartilhar recados e atualizações."}</p></section>}
+    </section>}
 
     {inviteOpen && canManage && <div className="dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setInviteOpen(false); }}><section className="task-dialog group-dialog" role="dialog" aria-modal="true" aria-labelledby="invite-member-title"><header className="dialog-header"><div><span className="eyebrow">{group.role === "owner" ? "DONO DO GRUPO" : "ADMIN DO GRUPO"}</span><h2 id="invite-member-title">Convidar Membro</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setInviteOpen(false)}><X size={18}/></button></header><p className="group-dialog-copy">Adicione uma pessoa que já tem conta no Notable Tasks. Ela entrará como membro.</p><form onSubmit={event => { event.preventDefault(); inviteMember.mutate({ teamId: group.id, email: inviteEmail.trim() }); }}><label className="field-label" htmlFor="group-member-email">E-mail da pessoa<input id="group-member-email" autoFocus required type="email" maxLength={320} placeholder="pessoa@exemplo.com" value={inviteEmail} onChange={event => setInviteEmail(event.target.value)}/></label><footer className="dialog-footer"><span/><div className="dialog-actions"><button type="button" className="button-quiet" onClick={() => setInviteOpen(false)}>Cancelar</button><button className="button-primary" disabled={!inviteEmail.trim() || inviteMember.isPending}>{inviteMember.isPending ? "Adicionando…" : "Adicionar membro"}</button></div></footer></form></section></div>}
   </>;
@@ -132,6 +136,7 @@ function GroupTasksPanel({ teamId, members }: { teamId: number; members: Member[
   const [priority, setPriority] = useState<"low" | "medium" | "high" | "urgent">("medium");
   const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [commentsTask, setCommentsTask] = useState<TeamTask | null>(null);
   const refresh = () => utils.team.tasks.list.invalidate({ teamId });
   const create = trpc.team.tasks.create.useMutation({ onSuccess: async () => { await refresh(); setOpen(false); setTitle(""); setDescription(""); setPriority("medium"); setAssigneeId(""); setDueDate(""); toast.success("Tarefa adicionada ao grupo."); }, onError: error => toast.error(error.message) });
   const update = trpc.team.tasks.update.useMutation({ onSuccess: () => void refresh(), onError: error => toast.error(error.message) });
@@ -158,6 +163,7 @@ function GroupTasksPanel({ teamId, members }: { teamId: number; members: Member[
               <select aria-label={`Status de ${task.title}`} value={task.status} onChange={event => update.mutate({ teamId, id: task.id, status: event.target.value as TeamTask["status"] })}>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
               <select aria-label={`Prioridade de ${task.title}`} value={task.priority} onChange={event => update.mutate({ teamId, id: task.id, priority: event.target.value as TeamTask["priority"] })}>{Object.entries(priorities).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
               <select aria-label={`Responsável por ${task.title}`} value={task.assigneeId ?? ""} onChange={event => update.mutate({ teamId, id: task.id, assigneeId: event.target.value ? Number(event.target.value) : null })}><option value="">Sem responsável</option>{members.map(member => <option key={member.userId} value={member.userId}>{member.name || member.email || "Membro"}</option>)}</select>
+              <button type="button" className="group-comment-trigger" aria-label={`Comentários de ${task.title}`} onClick={() => setCommentsTask(task)}><MessageCircle size={15}/><span>Comentários</span></button>
               <button className="icon-button danger-icon" aria-label={`Excluir ${task.title}`} disabled={remove.isPending} onClick={() => { if (window.confirm(`Excluir “${task.title}” do grupo?`)) remove.mutate({ teamId, id: task.id }); }}><Trash2 size={15}/></button>
             </div>
           </article>)}</div>}
@@ -168,7 +174,110 @@ function GroupTasksPanel({ teamId, members }: { teamId: number; members: Member[
       <label className="field-label"><span className="label-with-icon"><CalendarDays size={14}/> Data e hora de vencimento</span><input type="datetime-local" value={dueDate} onChange={event => setDueDate(event.target.value)}/></label>
       <footer className="dialog-footer"><span/><div className="dialog-actions"><button type="button" className="button-quiet" onClick={() => setOpen(false)}>Cancelar</button><button className="button-primary" disabled={!title.trim() || create.isPending}>{create.isPending ? "Criando…" : "Criar tarefa"}</button></div></footer>
     </form></section></div>}
+    {commentsTask && <TeamTaskCommentsPanel teamId={teamId} task={commentsTask} onClose={() => setCommentsTask(null)}/>}
   </section>;
+}
+
+function GroupFeedPanel({ teamId }: { teamId: number }) {
+  const utils = trpc.useUtils();
+  const query = trpc.team.feed.list.useQuery({ teamId }, { retry: false });
+  const [message, setMessage] = useState("");
+  const [pollOpen, setPollOpen] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [options, setOptions] = useState(["", ""]);
+  const refresh = async () => {
+    await Promise.all([utils.team.feed.list.invalidate({ teamId }), utils.team.polls.list.invalidate({ teamId })]);
+  };
+  const post = trpc.team.feed.post.useMutation({ onSuccess: async () => { await refresh(); setMessage(""); toast.success("Recado publicado no mural."); }, onError: error => toast.error(error.message) });
+  const createPoll = trpc.team.polls.create.useMutation({ onSuccess: async () => { await refresh(); setQuestion(""); setOptions(["", ""]); setPollOpen(false); toast.success("Enquete publicada no mural."); }, onError: error => toast.error(error.message) });
+
+  return <section className="team-feed-panel" role="tabpanel" aria-label="Mural do grupo">
+    <div className="group-section-heading"><div><h2>Mural do grupo</h2><p>Recados, ideias e decisões compartilhadas.</p></div><button type="button" className="button-secondary" onClick={() => setPollOpen(open => !open)}><Vote size={15}/>{pollOpen ? "Fechar enquete" : "Criar enquete"}</button></div>
+    <form className="team-post-composer" onSubmit={event => { event.preventDefault(); post.mutate({ teamId, content: message.trim() }); }}>
+      <label className="sr-only" htmlFor="team-feed-message">Escreva um recado</label>
+      <textarea id="team-feed-message" rows={3} maxLength={5000} placeholder="Compartilhe um recado com o grupo…" value={message} onChange={event => setMessage(event.target.value)}/>
+      <div className="team-composer-footer"><span>{message.length}/5000</span><button className="button-primary" disabled={!message.trim() || post.isPending}><Send size={14}/>{post.isPending ? "Publicando…" : "Publicar recado"}</button></div>
+    </form>
+
+    {pollOpen && <form className="team-poll-composer" onSubmit={event => { event.preventDefault(); createPoll.mutate({ teamId, question: question.trim(), options: options.map(value => value.trim()) }); }}>
+      <div className="team-poll-composer-heading"><div><span className="eyebrow">DECIDAM JUNTOS</span><h3>Nova enquete</h3></div><span className="team-poll-composer-icon"><Vote size={17}/></span></div>
+      <label className="field-label">Pergunta<textarea rows={2} maxLength={500} placeholder="O que vocês querem decidir?" value={question} onChange={event => setQuestion(event.target.value)}/></label>
+      <div className="team-poll-option-editor">{options.map((option, index) => <div className="team-poll-option-input" key={index}><label className="sr-only" htmlFor={`poll-option-${index}`}>Opção {index + 1}</label><input id={`poll-option-${index}`} maxLength={200} placeholder={`Opção ${index + 1}`} value={option} onChange={event => setOptions(current => current.map((value, itemIndex) => itemIndex === index ? event.target.value : value))}/>{options.length > 2 && <button type="button" className="icon-button" aria-label={`Remover opção ${index + 1}`} onClick={() => setOptions(current => current.filter((_, itemIndex) => itemIndex !== index))}><X size={14}/></button>}</div>)}</div>
+      {options.length < 10 && <button type="button" className="team-add-poll-option" onClick={() => setOptions(current => [...current, ""])}><Plus size={13}/> Adicionar opção</button>}
+      <div className="team-composer-footer"><span>2 a 10 opções diferentes</span><button className="button-primary" disabled={!question.trim() || options.length < 2 || options.some(option => !option.trim()) || createPoll.isPending}>{createPoll.isPending ? "Criando…" : "Publicar enquete"}</button></div>
+    </form>}
+
+    {query.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando mural…</div>
+      : query.isError ? <div className="group-inline-error" role="alert">{query.error.message} <button className="button-quiet" onClick={() => void query.refetch()}>Tentar novamente</button></div>
+        : query.data?.length ? <div className="team-feed-list">{query.data.map(postItem => <article className="team-feed-post" key={postItem.id}>
+          <div className="team-feed-avatar">{(postItem.authorName?.trim() || postItem.authorEmail || "?").slice(0, 1).toLocaleUpperCase("pt-BR")}</div>
+          <div className="team-feed-post-body"><header><div><b>{postItem.authorName?.trim() || postItem.authorEmail || "Membro do grupo"}</b><small>{postItem.type === "poll" ? "publicou uma enquete" : "compartilhou um recado"}</small></div><time dateTime={new Date(postItem.createdAt).toISOString()}>{new Date(postItem.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).replace(".", "")}</time></header>
+            {postItem.type === "poll" && postItem.poll ? <PollCard teamId={teamId} poll={postItem.poll} compact/> : <p className="team-feed-content">{postItem.content}</p>}
+          </div>
+        </article>)}</div>
+          : <div className="team-feed-empty"><span className="group-placeholder-icon"><MessageSquareText size={20}/></span><h3>O mural começa com vocês</h3><p>Publique o primeiro recado ou abra uma enquete para decidir algo juntos.</p></div>}
+  </section>;
+}
+
+function GroupPollsPanel({ teamId }: { teamId: number }) {
+  const query = trpc.team.polls.list.useQuery({ teamId }, { retry: false });
+  return <section className="team-polls-panel" role="tabpanel" aria-label="Enquetes do grupo">
+    <div className="group-section-heading"><div><h2>Enquetes</h2><p>Veja as decisões em andamento e os resultados do grupo.</p></div><span className="group-member-count">{query.data?.length ?? 0}</span></div>
+    {query.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando enquetes…</div>
+      : query.isError ? <div className="group-inline-error" role="alert">{query.error.message} <button className="button-quiet" onClick={() => void query.refetch()}>Tentar novamente</button></div>
+        : query.data?.length ? <div className="team-polls-list">{query.data.map(poll => <PollCard key={poll.id} teamId={teamId} poll={poll}/>)}</div>
+          : <div className="team-feed-empty"><span className="group-placeholder-icon"><Vote size={20}/></span><h3>Nenhuma enquete ainda</h3><p>Abra o Mural para criar a primeira enquete do grupo.</p></div>}
+  </section>;
+}
+
+function PollCard({ teamId, poll, compact = false }: { teamId: number; poll: TeamPoll; compact?: boolean }) {
+  const utils = trpc.useUtils();
+  const vote = trpc.team.polls.vote.useMutation({
+    onSuccess: async () => {
+      await Promise.all([utils.team.polls.list.invalidate({ teamId }), utils.team.feed.list.invalidate({ teamId })]);
+      toast.success("Seu voto foi registrado.");
+    },
+    onError: error => toast.error(error.message),
+  });
+  const totalVotes = poll.options.reduce((sum, option) => sum + option.votesCount, 0);
+  const hasVoted = poll.userVoteOptionId !== null;
+  return <section className={`team-poll-card ${compact ? "compact" : ""}`} aria-label={`Enquete: ${poll.question}`}>
+    <header className="team-poll-card-header"><div><span className="team-poll-kicker"><Vote size={12}/> ENQUETE</span><h3>{poll.question}</h3></div><span className="team-poll-total">{totalVotes} {totalVotes === 1 ? "voto" : "votos"}</span></header>
+    <div className="team-poll-options">{poll.options.map(option => {
+      const percentage = totalVotes ? Math.round(option.votesCount * 100 / totalVotes) : 0;
+      const selected = poll.userVoteOptionId === option.id;
+      return <button type="button" key={option.id} className={`team-poll-option-result ${selected ? "selected" : ""}`} disabled={hasVoted || vote.isPending} aria-label={hasVoted ? `${option.text}: ${option.votesCount} votos, ${percentage}%` : `Votar em ${option.text}`} onClick={() => vote.mutate({ teamId, pollId: poll.id, optionId: option.id })}>
+        <span className="team-poll-option-label"><span>{option.text}{selected && <b> · Seu voto</b>}</span><strong>{option.votesCount} <small>({percentage}%)</small></strong></span>
+        <span className="team-poll-progress" aria-hidden="true"><i style={{ width: `${percentage}%` }}/></span>
+      </button>;
+    })}</div>
+    <footer className="team-poll-card-footer"><span>{poll.createdByName?.trim() || poll.createdByEmail || "Membro"}</span>{hasVoted ? <b>Você já votou</b> : <span>Escolha uma opção para votar</span>}</footer>
+  </section>;
+}
+
+function TeamTaskCommentsPanel({ teamId, task, onClose }: { teamId: number; task: TeamTask; onClose: () => void }) {
+  const utils = trpc.useUtils();
+  const query = trpc.team.tasks.comments.list.useQuery({ teamId, taskId: task.id }, { retry: false });
+  const [content, setContent] = useState("");
+  const add = trpc.team.tasks.comments.add.useMutation({
+    onSuccess: async () => { await utils.team.tasks.comments.list.invalidate({ teamId, taskId: task.id }); setContent(""); toast.success("Comentário adicionado."); },
+    onError: error => toast.error(error.message),
+  });
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="task-dialog team-comments-dialog" role="dialog" aria-modal="true" aria-labelledby="team-comments-title">
+      <header className="dialog-header"><div><span className="eyebrow">CONVERSA DA TAREFA</span><h2 id="team-comments-title">Comentários</h2><p className="team-comments-task-title">{task.title}</p></div><button type="button" className="icon-button" aria-label="Fechar comentários" onClick={onClose}><X size={18}/></button></header>
+      <div className="team-comment-list" aria-live="polite">
+        {query.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={16}/>Carregando comentários…</div>
+          : query.isError ? <div className="group-inline-error" role="alert">{query.error.message} <button className="button-quiet" onClick={() => void query.refetch()}>Tentar novamente</button></div>
+            : query.data?.length ? query.data.map(comment => <article className="team-comment" key={comment.id}><span className="team-comment-avatar">{(comment.authorName?.trim() || comment.authorEmail || "?").slice(0, 1).toLocaleUpperCase("pt-BR")}</span><div><header><b>{comment.authorName?.trim() || comment.authorEmail || "Membro"}</b><time dateTime={new Date(comment.createdAt).toISOString()}>{new Date(comment.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).replace(".", "")}</time></header><p>{comment.content}</p></div></article>)
+              : <div className="team-comments-empty"><MessageCircle size={20}/><p>Sem comentários ainda. Comece a conversa sobre esta tarefa.</p></div>}
+      </div>
+      <form className="team-comment-composer" onSubmit={event => { event.preventDefault(); add.mutate({ teamId, taskId: task.id, content: content.trim() }); }}>
+        <label className="sr-only" htmlFor="team-task-comment">Escreva um comentário</label><textarea id="team-task-comment" rows={3} maxLength={3000} placeholder="Escreva um comentário…" value={content} onChange={event => setContent(event.target.value)}/>
+        <button className="button-primary" disabled={!content.trim() || add.isPending}><Send size={14}/>{add.isPending ? "Enviando…" : "Enviar comentário"}</button>
+      </form>
+    </section>
+  </div>;
 }
 
 function MemberRow({ member, canRemove, onRemove, removing }: {
