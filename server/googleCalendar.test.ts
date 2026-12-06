@@ -3,11 +3,13 @@ import {
   buildGoogleAuthorizationUrl, createOAuthState, createTaskEventMapping, createTaskEventSnapshot,
   createTaskIcs, encryptGoogleToken, decryptGoogleToken, escapeIcsText,
   exchangeGoogleAuthorizationCode, refreshGoogleAccessToken, withGoogleTokenRefresh, GoogleCalendarError,
+  GOOGLE_CALENDAR_SCOPES,
 } from "./googleCalendar";
-import { equalOAuthState } from "./googleCalendarOAuth";
+import { equalOAuthState, getGoogleCalendarRedirectUri } from "./googleCalendarOAuth";
 import express from "express";
 import { registerGoogleCalendarOAuthRoutes } from "./googleCalendarOAuth";
 import { getCalendarConnectionStatus } from "./googleCalendarService";
+import { ENV } from "./_core/env";
 
 const task = (id = 42, userId = 7, dueAt: Date | null = new Date("2026-12-04T14:00:00.000Z")) => ({
   id, userId, title: "Ligar, para João; amanhã", description: "Confirmar\nhorário", dueAt,
@@ -47,12 +49,27 @@ describe("OAuth Google", () => {
     expect(a.length).toBeGreaterThanOrEqual(40);
     expect(createOAuthState()).not.toBe(a);
   });
-  it("gera URL OAuth com escopo mínimo calendar.events e state", () => {
+  it("gera URL OAuth com os escopos de eventos e leitura e state", () => {
     const url = new URL(buildGoogleAuthorizationUrl({ state: "s1", redirectUri: "https://app.test/cb", clientId: "client" }));
     expect(url.origin).toBe("https://accounts.google.com");
-    expect(url.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/calendar.events");
+    expect(url.searchParams.get("scope")).toBe(GOOGLE_CALENDAR_SCOPES.join(" "));
     expect(url.searchParams.get("state")).toBe("s1");
     expect(url.searchParams.get("access_type")).toBe("offline");
+  });
+  it("usa GOOGLE_CLIENT_ID e GOOGLE_REDIRECT_URI do Render ao montar a URL de autorização", () => {
+    const keys = ["GOOGLE_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_REDIRECT_URI", "GOOGLE_CALENDAR_REDIRECT_URI"];
+    const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    try {
+      process.env.GOOGLE_CLIENT_ID = "render-client-id";
+      process.env.GOOGLE_CALENDAR_CLIENT_ID = "legacy-client-id";
+      process.env.GOOGLE_REDIRECT_URI = "https://notable-tasks.onrender.com/api/auth/google/callback";
+      process.env.GOOGLE_CALENDAR_REDIRECT_URI = "https://legacy.example/callback";
+      const url = new URL(buildGoogleAuthorizationUrl({ state: "state-test", redirectUri: getGoogleCalendarRedirectUri({} as never), clientId: ENV.googleCalendarClientId }));
+      expect(url.searchParams.get("client_id")).toBe("render-client-id");
+      expect(url.searchParams.get("redirect_uri")).toBe("https://notable-tasks.onrender.com/api/auth/google/callback");
+    } finally {
+      for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    }
   });
   it("aceita state correspondente e rejeita ausente ou diferente", () => {
     expect(equalOAuthState("abc", "abc")).toBe(true);

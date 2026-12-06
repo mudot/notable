@@ -4,8 +4,8 @@ import { createServer, type Server } from "node:http";
 import { and, count, eq } from "drizzle-orm";
 import { users, tasks, googleCalendarConnections, taskCalendarEvents } from "../drizzle/schema";
 import { createGoogleOAuthStateTicket, registerGoogleCalendarOAuthRoutes, GOOGLE_OAUTH_STATE_COOKIE } from "./googleCalendarOAuth";
-import { encryptGoogleToken, decryptGoogleToken, GOOGLE_CALENDAR_SCOPE } from "./googleCalendar";
-import { disconnectGoogleCalendar, removeTaskFromGoogleCalendar } from "./googleCalendarService";
+import { encryptGoogleToken, decryptGoogleToken, GOOGLE_CALENDAR_SCOPE, GOOGLE_CALENDAR_SCOPES } from "./googleCalendar";
+import { disconnectGoogleCalendar, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
 import { closeDbForTests } from "./db";
 import { createPgliteTestDb } from "./testDb";
 
@@ -22,6 +22,8 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
   let openIdB: string;
   let previousEnv: Record<string, string | undefined> = {};
   const nativeFetch = globalThis.fetch;
+  let grantedScope = GOOGLE_CALENDAR_SCOPES.join(" ");
+  let tokenExchangeForms: URLSearchParams[] = [];
 
 
   async function countConnections(userId?: number) {
@@ -36,7 +38,7 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
       accessTokenCiphertext: encryptGoogleToken("access", TEST_SECRET),
       refreshTokenCiphertext: encryptGoogleToken("refresh", TEST_SECRET),
       expiresAt: new Date(Date.now() + 3_600_000),
-      scope: GOOGLE_CALENDAR_SCOPE,
+      scope: GOOGLE_CALENDAR_SCOPES.join(" "),
     });
   }
 
@@ -53,14 +55,17 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
   }
 
   beforeAll(async () => {
-    for (const key of ["MANUS_JWT_SECRET", "GOOGLE_OAUTH_STATE_SECRET", "SUPABASE_URL", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
+    for (const key of ["MANUS_JWT_SECRET", "GOOGLE_OAUTH_STATE_SECRET", "SUPABASE_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REDIRECT_URI"]) previousEnv[key] = process.env[key];
     // Existing Calendar token-at-rest encryption still derives its key from this legacy-named secret.
     process.env.MANUS_JWT_SECRET = TEST_SECRET;
     process.env.GOOGLE_OAUTH_STATE_SECRET = "e2e-only-google-oauth-state-secret-32chars";
     process.env.SUPABASE_URL = "https://e2e.supabase.co";
-    process.env.GOOGLE_CALENDAR_CLIENT_ID = "e2e-client";
-    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "e2e-secret";
-    process.env.GOOGLE_CALENDAR_REDIRECT_URI = "https://notable.test/api/calendar/google/callback";
+    process.env.GOOGLE_CLIENT_ID = "e2e-client";
+    process.env.GOOGLE_CLIENT_SECRET = "e2e-secret";
+    process.env.GOOGLE_REDIRECT_URI = "https://notable.test/api/auth/google/callback";
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = "legacy-client-must-not-win";
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = "legacy-secret-must-not-win";
+    process.env.GOOGLE_CALENDAR_REDIRECT_URI = "https://notable.test/legacy-callback-must-not-win";
     db = await createPgliteTestDb();
     const app = express();
     registerGoogleCalendarOAuthRoutes(app);
@@ -72,6 +77,8 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
   }, 60_000);
 
   beforeEach(async () => {
+    grantedScope = GOOGLE_CALENDAR_SCOPES.join(" ");
+    tokenExchangeForms = [];
     await db.delete(taskCalendarEvents);
     await db.delete(googleCalendarConnections);
     await db.delete(tasks);
@@ -81,9 +88,13 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
     const [b] = await db.insert(users).values({ openId: openIdB }).returning({ id: users.id });
     userA = a.id;
     userB = b.id;
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("oauth2.googleapis.com/token")
-      ? new Response(JSON.stringify({ access_token: "e2e-access-token", refresh_token: "e2e-refresh-token", expires_in: 3600, scope: GOOGLE_CALENDAR_SCOPE }), { status: 200, headers: { "Content-Type": "application/json" } })
-      : new Response(null, { status: 204 })));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("oauth2.googleapis.com/token")) {
+        tokenExchangeForms.push(new URLSearchParams(String(init?.body ?? "")));
+        return new Response(JSON.stringify({ access_token: "e2e-access-token", refresh_token: "e2e-refresh-token", expires_in: 3600, scope: grantedScope }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(null, { status: 204 });
+    }));
   });
 
   afterAll(async () => {
@@ -97,9 +108,12 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
   }, 30_000);
 
   it("callback OAuth válido persiste tokens cifrados apenas para a conta autenticada", async () => {
-    const response = await oauthCall("/api/calendar/google/callback?code=good&state=valid-state");
+    const response = await oauthCall("/api/auth/google/callback?code=good&state=valid-state");
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toContain("calendar=connected");
+    expect(tokenExchangeForms[0]?.get("client_id")).toBe("e2e-client");
+    expect(tokenExchangeForms[0]?.get("client_secret")).toBe("e2e-secret");
+    expect(tokenExchangeForms[0]?.get("redirect_uri")).toBe("https://notable.test/api/auth/google/callback");
     expect(await countConnections(userA)).toBe(1);
     const [row] = await db.select().from(googleCalendarConnections).where(eq(googleCalendarConnections.userId, userA));
     expect(decryptGoogleToken(String(row?.accessTokenCiphertext), TEST_SECRET)).toBe("e2e-access-token");
@@ -120,6 +134,33 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toContain("calendar=error");
     expect(await countConnections()).toBe(0);
+  });
+
+  it("não grava tokens se o usuário não conceder ambos os escopos", async () => {
+    grantedScope = GOOGLE_CALENDAR_SCOPE;
+    const response = await oauthCall("/api/calendar/google/callback?code=good&state=valid-state");
+    expect(response.headers.get("location")).toContain("calendar=denied");
+    expect(await countConnections()).toBe(0);
+  });
+
+  it("renova token expirado antes de chamar Calendar API e persiste o novo access token cifrado", async () => {
+    await createConnection(userA);
+    await db.update(googleCalendarConnections).set({ expiresAt: new Date(Date.now() - 1_000) }).where(eq(googleCalendarConnections.userId, userA));
+    const [task] = await db.insert(tasks).values({ userId: userA, title: "proactive refresh", dueAt: new Date("2026-12-08T10:00:00Z"), priority: "medium", status: "todo" }).returning({ id: tasks.id });
+    const authHeaders: string[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes("oauth2.googleapis.com/token")) {
+        return new Response(JSON.stringify({ access_token: "refreshed-access", expires_in: 3600 }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      authHeaders.push(String(new Headers(init?.headers).get("Authorization")));
+      return new Response(JSON.stringify({ id: "refreshed-event" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    await expect(syncTaskToGoogleCalendar(userA, task.id, { fetchImpl: fetchImpl as typeof fetch })).resolves.toMatchObject({ success: true, eventId: "refreshed-event" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(authHeaders).toEqual(["Bearer refreshed-access"]);
+    const [connection] = await db.select().from(googleCalendarConnections).where(eq(googleCalendarConnections.userId, userA));
+    expect(decryptGoogleToken(String(connection?.accessTokenCiphertext), TEST_SECRET)).toBe("refreshed-access");
+    expect(connection?.expiresAt.getTime()).toBeGreaterThan(Date.now());
   });
 
   it("desconexão revoga e remove tokens do usuário, preservando mapeamento/evento remoto existente", async () => {

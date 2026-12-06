@@ -56,10 +56,12 @@ Pendências `pending` com mais de 24 horas podem ser limpas manualmente com `pnp
 
 Para habilitar a conexão OAuth:
 
-1. No Google Cloud Console, habilite Google Calendar API e crie credenciais OAuth 2.0 do tipo **Aplicativo da Web**.
-2. Configure no servidor `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET` e `GOOGLE_OAUTH_STATE_SECRET`. Gere `GOOGLE_OAUTH_STATE_SECRET` com pelo menos 32 caracteres aleatórios (por exemplo, `openssl rand -base64 32`); essa chave assina o ticket temporário do parâmetro `state`, separado das credenciais de Auth do Supabase. Opcionalmente, defina `GOOGLE_CALENDAR_REDIRECT_URI`; caso contrário, a aplicação calcula `/api/calendar/google/callback` a partir do host. Cadastre essa URI exata como URI de redirecionamento autorizada.
-3. Antes de usar a integração em qualquer ambiente, aplique as migrações no banco de desenvolvimento isolado com `pnpm run db:migrate:dev -- --confirm-dev`; o Drizzle lê apenas `SUPABASE_DIRECT_URL`. Não há comando de migração de produção.
-4. Reinicie o servidor. O OAuth solicita somente `https://www.googleapis.com/auth/calendar.events`; access/refresh tokens são cifrados e mantidos no servidor. Nunca versione `.env` nem exponha o client secret no navegador.
+1. No Google Cloud Console, habilite **Google Calendar API** e crie credenciais OAuth 2.0 do tipo **Aplicativo da Web**.
+2. Configure no servidor `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` e `GOOGLE_OAUTH_STATE_SECRET`. As variáveis antigas `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET` e `GOOGLE_CALENDAR_REDIRECT_URI` continuam aceitas como aliases. Gere `GOOGLE_OAUTH_STATE_SECRET` com pelo menos 32 bytes aleatórios (por exemplo, `openssl rand -base64 32`); ele assina o parâmetro `state` e é separado das credenciais do Google e do Supabase.
+3. Cadastre exatamente `https://notable-tasks.onrender.com/api/auth/google/callback` como **Authorized redirect URI** no OAuth Client ID e use o mesmo valor em `GOOGLE_REDIRECT_URI`. O backend atende esse callback e mantém compatibilidade com a rota antiga `/api/calendar/google/callback`; não acrescente curingas nem barra final.
+4. O botão **Conectar Google Calendar** inicia um OAuth separado do login Supabase e solicita `https://www.googleapis.com/auth/calendar.events` e `https://www.googleapis.com/auth/calendar.readonly`. O callback valida ambos os escopos e guarda access/refresh tokens cifrados no servidor; tokens expirados ou prestes a expirar são renovados usando o refresh token. Nunca versione `.env` nem exponha o client secret no navegador.
+
+Esta alteração restaura e ajusta o fluxo de aplicação; não acessa banco de dados, aplica migrações ou faz deploy. Antes de uso, confirme que o schema exigido pelo Calendário já está presente no ambiente de destino.
 
 A exportação `.ics` das tarefas com data e hora é um fallback local e **não exige OAuth**. A duração padrão exportada é de 30 minutos.
 

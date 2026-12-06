@@ -10,7 +10,7 @@ export const ENV = {
   get isProduction() { return process.env.NODE_ENV === "production"; },
   get forgeApiUrl() { return process.env.MANUS_API_URL ?? ""; },
   get forgeApiKey() { return process.env.MANUS_API_KEY ?? ""; },
-  get googleCalendarClientId() { return process.env.GOOGLE_CALENDAR_CLIENT_ID ?? ""; },
-  get googleCalendarClientSecret() { return process.env.GOOGLE_CALENDAR_CLIENT_SECRET ?? ""; },
-  get googleCalendarRedirectUri() { return process.env.GOOGLE_CALENDAR_REDIRECT_URI ?? ""; },
+  get googleCalendarClientId() { return process.env.GOOGLE_CLIENT_ID ?? process.env.GOOGLE_CALENDAR_CLIENT_ID ?? ""; },
+  get googleCalendarClientSecret() { return process.env.GOOGLE_CLIENT_SECRET ?? process.env.GOOGLE_CALENDAR_CLIENT_SECRET ?? ""; },
+  get googleCalendarRedirectUri() { return process.env.GOOGLE_REDIRECT_URI ?? process.env.GOOGLE_CALENDAR_REDIRECT_URI ?? ""; },
 };

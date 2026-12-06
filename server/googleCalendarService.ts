@@ -37,15 +37,24 @@ async function authorizedGoogleRequest(userId: number, url: string, init: Reques
     refreshToken = decryptGoogleToken(connection.refreshTokenCiphertext);
   } catch (error) { return asTrpcError(error); }
   try {
+    const refresh = async () => {
+      const refreshed = await refreshGoogleAccessToken({ refreshToken, clientId: ENV.googleCalendarClientId, clientSecret: ENV.googleCalendarClientSecret, fetchImpl });
+      return { accessToken: refreshed.accessToken, expiresIn: refreshed.expiresIn };
+    };
+    const persistRefresh = async (refreshed: { accessToken: string; expiresIn: number }) => {
+      await db.update(googleCalendarConnections).set({ accessTokenCiphertext: encryptGoogleToken(refreshed.accessToken), expiresAt: new Date(Date.now() + refreshed.expiresIn * 1000) }).where(eq(googleCalendarConnections.userId, userId));
+    };
+    if (connection.expiresAt.getTime() <= Date.now() + 30_000) {
+      let refreshed: { accessToken: string; expiresIn: number };
+      try { refreshed = await refresh(); }
+      catch { throw new TRPCError({ code: "UNAUTHORIZED", message: "A sessão do Google expirou. Reconecte o Google Calendar nas configurações." }); }
+      accessToken = refreshed.accessToken;
+      await persistRefresh(refreshed);
+    }
     return await withGoogleTokenRefresh({
       accessToken,
-      refresh: async () => {
-        const refreshed = await refreshGoogleAccessToken({ refreshToken, clientId: ENV.googleCalendarClientId, clientSecret: ENV.googleCalendarClientSecret });
-        return { accessToken: refreshed.accessToken, expiresIn: refreshed.expiresIn };
-      },
-      onRefresh: async refreshed => {
-        await db.update(googleCalendarConnections).set({ accessTokenCiphertext: encryptGoogleToken(refreshed.accessToken), expiresAt: new Date(Date.now() + refreshed.expiresIn * 1000) }).where(eq(googleCalendarConnections.userId, userId));
-      },
+      refresh,
+      onRefresh: persistRefresh,
       request: token => fetchImpl(url, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}`, ...(init.body ? { "Content-Type": "application/json" } : {}) } }),
     });
   } catch (error) { return asTrpcError(error); }

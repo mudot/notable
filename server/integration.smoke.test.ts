@@ -6,7 +6,7 @@ import { closeDbForTests } from "./db";
 import { users, tasks, taskAttachments, googleCalendarConnections, taskCalendarEvents } from "../drizzle/schema";
 import { createTaskAttachmentService } from "./taskAttachments";
 import { syncTaskToGoogleCalendar, removeTaskFromGoogleCalendar } from "./googleCalendarService";
-import { encryptGoogleToken, GOOGLE_CALENDAR_SCOPE } from "./googleCalendar";
+import { encryptGoogleToken, GOOGLE_CALENDAR_SCOPES } from "./googleCalendar";
 import type { TrpcContext } from "./_core/context";
 import { nextRecurrenceDate } from "../shared/taskRecurrence";
 
@@ -66,7 +66,7 @@ describeDb("Fumaça integrada da jornada Notable Tasks (PGlite em memória)", ()
     await attachmentService.confirm(userId, upload.attachmentId);
     expect(await attachmentService.list(userId, taskId)).toHaveLength(1);
 
-    await db.insert(googleCalendarConnections).values({ userId, accessTokenCiphertext: encryptGoogleToken("smoke-access"), refreshTokenCiphertext: encryptGoogleToken("smoke-refresh"), expiresAt: new Date(Date.now() + 3600000), scope: GOOGLE_CALENDAR_SCOPE });
+    await db.insert(googleCalendarConnections).values({ userId, accessTokenCiphertext: encryptGoogleToken("smoke-access"), refreshTokenCiphertext: encryptGoogleToken("smoke-refresh"), expiresAt: new Date(Date.now() + 3600000), scope: GOOGLE_CALENDAR_SCOPES.join(" ") });
     const googleFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => init?.method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ id: "smoke-event-1" }), { status: 200, headers: { "Content-Type": "application/json" } }));
     const synced = await syncTaskToGoogleCalendar(userId, taskId, { fetchImpl: googleFetch as typeof fetch });
     expect(synced).toMatchObject({ success: true, eventId: "smoke-event-1", updated: false });

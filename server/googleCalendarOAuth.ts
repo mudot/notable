@@ -6,7 +6,7 @@ import type { Express, Request, Response } from "express";
 import { googleCalendarConnections } from "../drizzle/schema";
 import { getDb, getUserByOpenId } from "./db";
 import { ENV } from "./_core/env";
-import { decryptGoogleToken, encryptGoogleToken, exchangeGoogleAuthorizationCode, GOOGLE_CALENDAR_SCOPE } from "./googleCalendar";
+import { decryptGoogleToken, encryptGoogleToken, exchangeGoogleAuthorizationCode, GOOGLE_CALENDAR_SCOPES } from "./googleCalendar";
 
 export const GOOGLE_OAUTH_STATE_COOKIE = "__Host-notable_gcal_state";
 const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: "lax" as const, path: "/" };
@@ -38,11 +38,11 @@ export function getGoogleCalendarRedirectUri(req: Request) {
   const host = forwardedHost || req.get("host");
   if (!host || /[\s/@]/.test(host)) throw new Error("Não foi possível determinar o endereço público para o callback Google OAuth.");
   if (ENV.isProduction && protocol !== "https") throw new Error("O callback do Google Calendar exige HTTPS em produção.");
-  return new URL("/api/calendar/google/callback", `${protocol}://${host}`).toString();
+  return new URL("/api/auth/google/callback", `${protocol}://${host}`).toString();
 }
 function redirectWithResult(res: Response, result: "connected" | "denied" | "error") { res.redirect(302, `/?calendar=${result}`); }
 export function registerGoogleCalendarOAuthRoutes(app: Express) {
-  app.get("/api/calendar/google/callback", async (req: Request, res: Response) => {
+  app.get(["/api/auth/google/callback", "/api/calendar/google/callback"], async (req: Request, res: Response) => {
     const clearState = () => res.clearCookie(GOOGLE_OAUTH_STATE_COOKIE, COOKIE_OPTIONS);
     if (typeof req.query.error === "string") { clearState(); redirectWithResult(res, "denied"); return; }
     const code = typeof req.query.code === "string" ? req.query.code : "";
@@ -65,7 +65,8 @@ export function registerGoogleCalendarOAuthRoutes(app: Express) {
       if (!ENV.googleCalendarClientId || !ENV.googleCalendarClientSecret) throw new Error("Google Calendar OAuth is not configured");
       const redirectUri = getGoogleCalendarRedirectUri(req);
       const tokens = await exchangeGoogleAuthorizationCode({ code, redirectUri, clientId: ENV.googleCalendarClientId, clientSecret: ENV.googleCalendarClientSecret });
-      if (!tokens.scope.split(/\s+/).includes(GOOGLE_CALENDAR_SCOPE)) { redirectWithResult(res, "denied"); return; }
+      const grantedScopes = new Set(tokens.scope.split(/\s+/));
+      if (!GOOGLE_CALENDAR_SCOPES.every(scope => grantedScopes.has(scope))) { redirectWithResult(res, "denied"); return; }
       const [existing] = await db.select().from(googleCalendarConnections).where(eq(googleCalendarConnections.userId, user.id)).limit(1);
       const refreshToken = tokens.refreshToken ?? (existing ? decryptGoogleToken(existing.refreshTokenCiphertext) : undefined);
       if (!refreshToken) { redirectWithResult(res, "error"); return; }
