@@ -257,14 +257,30 @@ export async function ensureGoogleCalendarWatch(userId: number, io?: FetchIO) {
 export async function renewExpiringGoogleCalendarWatches(io?: FetchIO) {
   const db = await database();
   const threshold = new Date(Date.now() + CHANNEL_RENEWAL_WINDOW_MS);
-  const rows = await db.select({ userId: googleCalendarConnections.userId }).from(googleCalendarConnections).where(or(isNull(googleCalendarConnections.channelExpiresAt), lte(googleCalendarConnections.channelExpiresAt, threshold)));
+  const rows = await db.select({ userId: googleCalendarConnections.userId, scope: googleCalendarConnections.scope }).from(googleCalendarConnections).where(or(isNull(googleCalendarConnections.channelExpiresAt), lte(googleCalendarConnections.channelExpiresAt, threshold)));
   let renewed = 0;
   let failed = 0;
+  let needsReconnect = 0;
   for (const row of rows) {
-    try { const result = await ensureGoogleCalendarWatch(row.userId, io); if (result.renewed) renewed += 1; }
-    catch (error) { failed += 1; console.error("[Google Calendar] Falha ao renovar canal watch", { error: error instanceof Error ? error.message : "erro desconhecido" }); }
+    if (!row.scope.split(/\s+/).includes(GOOGLE_CALENDAR_READONLY_SCOPE)) {
+      needsReconnect += 1;
+      console.warn("[Google Calendar] Conta precisa reconectar para conceder escopo de leitura", { userId: row.userId, reason: "missing_readonly_scope" });
+      continue;
+    }
+    try {
+      const result = await ensureGoogleCalendarWatch(row.userId, io);
+      if (result.renewed) renewed += 1;
+    } catch (error) {
+      if (error instanceof TRPCError && (error.code === "FORBIDDEN" || error.code === "UNAUTHORIZED")) {
+        needsReconnect += 1;
+        console.warn("[Google Calendar] Conta precisa reconectar após falha de permissão", { userId: row.userId, code: error.code });
+        continue;
+      }
+      failed += 1;
+      console.error("[Google Calendar] Falha ao renovar canal watch", { error: error instanceof Error ? error.message : "erro desconhecido" });
+    }
   }
-  return { checked: rows.length, renewed, failed };
+  return { checked: rows.length, renewed, failed, needsReconnect };
 }
 
 export async function listExternalGoogleCalendarEvents(userId: number, io?: FetchIO): Promise<{ events: ExternalGoogleCalendarEvent[] }> {

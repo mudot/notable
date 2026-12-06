@@ -326,8 +326,24 @@ describeE2E("Google Calendar E2E (PGlite em memória; fetch Google mockado)", ()
       const body = JSON.parse(String(init?.body)) as { id: string };
       return new Response(JSON.stringify({ id: body.id, resourceId: "resource-cron", expiration: String(Date.now() + 7 * 24 * 60 * 60_000) }), { status: 200, headers: { "Content-Type": "application/json" } });
     });
-    await expect(renewExpiringGoogleCalendarWatches({ fetchImpl: watchFetch as typeof fetch })).resolves.toEqual({ checked: 1, renewed: 1, failed: 0 });
+    await expect(renewExpiringGoogleCalendarWatches({ fetchImpl: watchFetch as typeof fetch })).resolves.toEqual({ checked: 1, renewed: 1, failed: 0, needsReconnect: 0 });
     expect(watchFetch).toHaveBeenCalledOnce();
+  });
+
+  it("job diário ignora escopo de leitura ausente como precisa reconectar sem falhar", async () => {
+    await createConnection(userA);
+    await db.update(googleCalendarConnections).set({ scope: GOOGLE_CALENDAR_SCOPE }).where(eq(googleCalendarConnections.userId, userA));
+    const watchFetch = vi.fn();
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await expect(renewExpiringGoogleCalendarWatches({ fetchImpl: watchFetch as typeof fetch })).resolves.toEqual({ checked: 1, renewed: 0, failed: 0, needsReconnect: 1 });
+      expect(watchFetch).not.toHaveBeenCalled();
+      expect(warning).toHaveBeenCalledWith("[Google Calendar] Conta precisa reconectar para conceder escopo de leitura", { userId: userA, reason: "missing_readonly_scope" });
+      const [connection] = await db.select({ scope: googleCalendarConnections.scope }).from(googleCalendarConnections).where(eq(googleCalendarConnections.userId, userA));
+      expect(connection?.scope).toBe(GOOGLE_CALENDAR_SCOPE);
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it("webhook rejeita token inválido e responde 200 antes da sincronização em background", async () => {
