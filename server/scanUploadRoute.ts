@@ -2,7 +2,7 @@ import type { Express, RequestHandler } from "express";
 import multer from "multer";
 import { TRPCError } from "@trpc/server";
 import type { User } from "../drizzle/schema";
-import { scanService, MAX_SCAN_BYTES } from "./scanService";
+import { scanService, MAX_SCAN_BYTES, scannerErrorDetails } from "./scanService";
 import { sdk } from "./_core/sdk";
 import { ENV } from "./_core/env";
 
@@ -31,12 +31,18 @@ const requireSupabaseUser: RequestHandler = (req, res, next) => {
 };
 
 const parseMultipartImage: RequestHandler = (req, res, next) => {
-  receiveImage.single("file")(req, res, error => {
-    if (!error) return next();
-    const tooLarge = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
-    const status = tooLarge ? 413 : 400;
-    res.status(status).json({ error: tooLarge ? "A imagem pode ter no máximo 25 MB." : "Não foi possível ler o ficheiro enviado." });
-  });
+  try {
+    receiveImage.single("file")(req, res, error => {
+      if (!error) return next();
+      console.error("[scanner-upload] multipart parser failed", scannerErrorDetails(error));
+      const tooLarge = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
+      const status = tooLarge ? 413 : 400;
+      res.status(status).json({ error: tooLarge ? "A imagem pode ter no máximo 25 MB." : "Não foi possível ler o ficheiro enviado." });
+    });
+  } catch (error) {
+    console.error("[scanner-upload] multipart middleware threw", scannerErrorDetails(error));
+    res.status(400).json({ error: "Não foi possível ler o ficheiro enviado." });
+  }
 };
 
 const statusFor = (error: unknown) => {
@@ -72,6 +78,7 @@ const upload: RequestHandler = (req, res) => {
     });
     res.status(201).json(result);
   })().catch(error => {
+    console.error("[scanner-upload] request failed", scannerErrorDetails(error));
     const status = statusFor(error);
     const message = error instanceof TRPCError ? error.message : "Falha interna ao guardar a imagem.";
     res.status(status).json({ error: message });
@@ -81,5 +88,8 @@ const upload: RequestHandler = (req, res) => {
 export function registerScannerUploadRoute(app: Express) {
   // Authenticate before parsing the multipart body so unauthenticated requests do not
   // cause image files to be buffered in memory.
-  app.post("/api/scans/upload", requireSupabaseUser, parseMultipartImage, upload);
+  app.post("/api/scans/upload", (req, res, next) => {
+    console.info("[scanner-upload] Recebendo arquivo...");
+    next();
+  }, requireSupabaseUser, parseMultipartImage, upload);
 }

@@ -9,6 +9,22 @@ export const MAX_SCAN_BYTES = 25 * 1024 * 1024;
 const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
 const bucket = () => process.env.SUPABASE_STORAGE_BUCKET?.trim() || "notable-task-attachments";
 
+export function scannerErrorDetails(error: unknown) {
+  const value = error && typeof error === "object" ? error as Record<string, unknown> : {};
+  const rawMessage = error instanceof Error ? error.message : typeof value.message === "string" ? value.message : String(error);
+  const message = rawMessage
+    .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[JWT REDACTED]")
+    .replace(/\bsb_(?:publishable|secret)_[A-Za-z0-9_-]+\b/gi, "[SUPABASE KEY REDACTED]")
+    .replace(/(postgres(?:ql)?:\/\/)[^/\s@]+@/gi, "$1[DB CREDENTIALS REDACTED]@")
+    .replace(/([?&](?:access_token|refresh_token|token|apikey|api_key|password|secret)=)[^&\s]+/gi, "$1[REDACTED]")
+    .slice(0, 500);
+  const errorType = error instanceof Error ? error.name : typeof error;
+  const code = typeof value.code === "string" || typeof value.code === "number" ? value.code : null;
+  const status = typeof value.status === "number" ? value.status : typeof value.statusCode === "number" ? value.statusCode : null;
+  return { errorType, message, code, status };
+}
+
 function storage() {
   const url = process.env.SUPABASE_URL?.trim();
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
@@ -75,24 +91,35 @@ export const scanService = {
     const id = randomUUID();
     const path = `${subject}/scans/${id}`;
     const store = storage();
-    const { error: uploadError } = await store.upload(path, input.buffer, { contentType: detectedMime, upsert: false });
-    if (uploadError) {
-      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar a imagem." });
+    try {
+      const { error: uploadError } = await store.upload(path, input.buffer, { contentType: detectedMime, upsert: false });
+      if (uploadError) throw uploadError;
+    } catch (error) {
+      console.error("[scanner-upload] Supabase Storage upload failed", scannerErrorDetails(error));
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar a imagem.", cause: error });
     }
 
     let database: Awaited<ReturnType<typeof db>> | undefined;
     let recordCreated = false;
     try {
       database = await db();
-      await database.insert(scans).values({
-        id, userId, storagePath: path, name: fileName, mimeType: detectedMime, sizeBytes: input.buffer.length,
-      });
-      recordCreated = true;
-      const { data, error } = await store.createSignedUrl(path, DOWNLOAD_URL_TTL_SECONDS);
-      if (error || !data?.signedUrl) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "A imagem foi guardada, mas não foi possível gerar o link de acesso." });
+      try {
+        await database.insert(scans).values({
+          id, userId, storagePath: path, name: fileName, mimeType: detectedMime, sizeBytes: input.buffer.length,
+        });
+      } catch (error) {
+        console.error("[scanner-upload] PostgreSQL scans insert failed", scannerErrorDetails(error));
+        throw error;
       }
-      return { id, name: fileName, mimeType: detectedMime, sizeBytes: input.buffer.length, downloadUrl: data.signedUrl };
+      recordCreated = true;
+      try {
+        const { data, error } = await store.createSignedUrl(path, DOWNLOAD_URL_TTL_SECONDS);
+        if (error || !data?.signedUrl) throw error ?? new Error("No signed URL returned by Supabase Storage");
+        return { id, name: fileName, mimeType: detectedMime, sizeBytes: input.buffer.length, downloadUrl: data.signedUrl };
+      } catch (error) {
+        console.error("[scanner-upload] Supabase Storage signed URL failed", scannerErrorDetails(error));
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "A imagem foi guardada, mas não foi possível gerar o link de acesso.", cause: error });
+      }
     } catch (error) {
       if (recordCreated && database) await database.delete(scans).where(eq(scans.id, id)).catch(() => undefined);
       await store.remove([path]).catch(() => undefined);
