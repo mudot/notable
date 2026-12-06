@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { PointerEvent } from "react";
 import { isValidScannerCorners, mapDisplayedPointToPixels, type ScannerCorners } from "@/lib/scannerEngine";
@@ -30,8 +30,28 @@ export default function ScannerCornerEditor({
   children: ReactNode;
 }) {
   const [active, setActive] = useState<CornerName | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const pointsReady = Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0 && isValidScannerCorners(corners);
-  const zoomScale = zoom === "fit" ? undefined : Number(zoom) / 100;
+
+  useEffect(() => {
+    const wrapper = scrollRef.current;
+    if (!wrapper) return;
+    const update = () => setViewport({ width: wrapper.clientWidth, height: wrapper.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, []);
+
+  const fallbackViewportHeight = typeof window === "undefined" ? 600 : window.innerHeight * 0.6;
+  const fallbackScale = Math.min(1, 800 / Math.max(width, 1), fallbackViewportHeight / Math.max(height, 1));
+  const fitScale = viewport.width > 0 && viewport.height > 0
+    ? Math.min(1, viewport.width / Math.max(width, 1), viewport.height / Math.max(height, 1))
+    : fallbackScale;
+  const scale = zoom === "fit" ? fitScale : Number(zoom) / 100;
+  const stageWidth = Math.max(1, Math.round(width * scale));
+  const stageHeight = Math.max(1, Math.round(height * scale));
 
   const pointFromEvent = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -48,17 +68,16 @@ export default function ScannerCornerEditor({
     if (point) onChange({ ...corners, [active]: point });
   };
 
-  return <div style={{ width: "100%", maxHeight: "60vh", overflow: "auto", whiteSpace: "nowrap", lineHeight: 0, borderRadius: 8, background: "#111" }}>
-    <div style={{ position: "relative", display: "inline-block", lineHeight: 0, maxWidth: zoom === "fit" ? "100%" : "none" }}>
+  return <div ref={scrollRef} style={{ width: "100%", height: "60vh", maxHeight: "60vh", minWidth: 0, minHeight: 0, overflow: "auto", display: "flex", justifyContent: "flex-start", alignItems: "flex-start", lineHeight: 0, borderRadius: 8, background: "#111" }}>
+    <div style={{ position: "relative", display: "block", flex: "none", width: stageWidth, height: stageHeight, margin: "auto", lineHeight: 0 }}>
       <img
         src={imageSrc}
         alt="Imagem selecionada para digitalização"
         style={{
           display: "block",
-          width: zoomScale === undefined ? "auto" : `${width * zoomScale}px`,
-          height: "auto",
-          maxWidth: zoomScale === undefined ? "100%" : "none",
-          maxHeight: zoomScale === undefined ? "60vh" : "none",
+          width: "100%",
+          height: "100%",
+          objectFit: "fill",
           visibility: showSourceImage ? "visible" : "hidden",
         }}
       />
