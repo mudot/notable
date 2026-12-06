@@ -8,7 +8,7 @@ type CornerName = typeof names[number];
 export function imageCorners(width: number, height: number): ScannerCorners {
   return { topLeftCorner: { x: 0, y: 0 }, topRightCorner: { x: width, y: 0 }, bottomRightCorner: { x: width, y: height }, bottomLeftCorner: { x: 0, y: height } };
 }
-export default function ScannerCornerEditor({ width, height, corners, onChange, onConfirm, children }: { width: number; height: number; corners: ScannerCorners; onChange: (corners: ScannerCorners) => void; onConfirm: () => void; children: ReactNode }) {
+export default function ScannerCornerEditor({ width, height, corners, imageSrc, showSourceImage, onChange, onConfirm, children }: { width: number; height: number; corners: ScannerCorners; imageSrc: string; showSourceImage: boolean; onChange: (corners: ScannerCorners) => void; onConfirm: () => void; children: ReactNode }) {
   const [active, setActive] = useState<CornerName | null>(null);
   const pointFromEvent = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -16,7 +16,8 @@ export default function ScannerCornerEditor({ width, height, corners, onChange, 
   };
   const move = (event: PointerEvent<SVGSVGElement>) => { if (active) onChange({ ...corners, [active]: pointFromEvent(event) }); };
   return <div style={{ position: "relative", width: "min(100%, 800px)", lineHeight: 0 }}>
-    {children}
+    <img src={imageSrc} alt="Imagem selecionada para digitalização" style={{ display: showSourceImage ? "block" : "none", width: "100%", height: "auto", objectFit: "contain" }} />
+    {!showSourceImage && children}
     <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="group" aria-label="Ajustar cantos do documento" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", touchAction: "none", overflow: "visible" }} onPointerMove={move} onPointerUp={() => setActive(null)} onPointerCancel={() => setActive(null)}>
       <polygon points={names.map(name => `${corners[name].x},${corners[name].y}`).join(" ")} fill="rgba(255,210,70,.14)" stroke="#ffcc3d" strokeWidth={Math.max(width, height) / 350} vectorEffect="non-scaling-stroke" />
       {names.map((name, index) => <g key={name} onPointerDown={event => { event.preventDefault(); event.currentTarget.ownerSVGElement?.setPointerCapture(event.pointerId); setActive(name); }} style={{ cursor: "grab" }} aria-label={`Canto ${index + 1}`}>

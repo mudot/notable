@@ -53,10 +53,12 @@ export default function ScannerPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const originalFinalRef = useRef<HTMLCanvasElement | null>(null);
+  const imageUrlRef = useRef<string | null>(null);
   const filterRef = useRef<ScanFilter>("original");
   const confirmRef = useRef<(corners: ScannerCorners, viewWidth: number, viewHeight: number) => Promise<void>>(async () => undefined);
   const confirmingRef = useRef(false);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [sourceSize, setSourceSize] = useState({ width: 1, height: 1 });
   const [corners, setCorners] = useState<ScannerCorners | null>(null);
   const [filter, setFilter] = useState<ScanFilter>("original");
@@ -70,6 +72,13 @@ export default function ScannerPage() {
   const list = trpc.scan.list.useQuery();
   const saveOcr = trpc.scan.saveOcrText.useMutation();
   const refresh = () => void utils.scan.list.invalidate();
+
+  useEffect(() => {
+    return () => {
+      if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+      imageUrlRef.current = null;
+    };
+  }, []);
 
   const persistFinalCanvas = async (canvas: HTMLCanvasElement) => {
     const blob = await new Promise<Blob>((resolve, reject) => {
@@ -149,9 +158,12 @@ export default function ScannerPage() {
 
   const load = async (file: File) => {
     setBusy(true);
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    imageUrlRef.current = null;
     filterRef.current = "original";
     setFilter("original");
     setImage(null);
+    setImageUrl(null);
     setCorners(null);
     originalFinalRef.current = null;
     setFinalCanvas(null);
@@ -160,6 +172,9 @@ export default function ScannerPage() {
     setOcrText("");
     try {
       const localImage = await loadLocalScannerImage(file);
+      const objectUrl = URL.createObjectURL(file);
+      imageUrlRef.current = objectUrl;
+      setImageUrl(objectUrl);
       setImage(localImage);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Falha ao carregar imagem.");
@@ -182,7 +197,10 @@ export default function ScannerPage() {
   };
 
   const startNewScan = () => {
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    imageUrlRef.current = null;
     setImage(null);
+    setImageUrl(null);
     setCorners(null);
     originalFinalRef.current = null;
     setFinalCanvas(null);
@@ -279,7 +297,7 @@ export default function ScannerPage() {
                 </Button>
               ))}
             </div>
-          {!finalized && corners ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} onChange={setCorners} onConfirm={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "auto" }} /></ScannerCornerEditor> : <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />}
+          {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} onChange={setCorners} onConfirm={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)}><canvas key="scan-canvas" ref={canvasRef} style={{ display: filter === "original" ? "none" : "block", width: "100%", height: "auto" }} /></ScannerCornerEditor> : <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />}
           {finalized ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
               <Button onClick={() => void exportPdf()}><FileText /> PDF</Button>
