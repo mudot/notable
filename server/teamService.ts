@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { teamMembers, teams, users } from "../drizzle/schema";
+import { teamMembers, teamTasks, teams, users } from "../drizzle/schema";
 import { getDb } from "./db";
 
 const TEAM_NOT_FOUND = "Grupo não encontrado ou você não participa dele.";
@@ -28,6 +28,14 @@ async function requireManager(db: TeamDatabase, teamId: number, userId: number) 
     throw new TRPCError({ code: "FORBIDDEN", message: "Somente o dono ou um admin pode gerenciar os membros deste grupo." });
   }
   return membership;
+}
+
+async function removeMembershipAndUnassign(db: TeamDatabase, teamId: number, userId: number) {
+  await db.transaction(async tx => {
+    await tx.update(teamTasks).set({ assigneeId: null })
+      .where(and(eq(teamTasks.teamId, teamId), eq(teamTasks.assigneeId, userId)));
+    await tx.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+  });
 }
 
 export async function createTeam(userId: number, rawName: string) {
@@ -108,7 +116,7 @@ export async function removeTeamMember(userId: number, teamId: number, targetUse
     if (membership.role === "owner") {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O dono não pode sair do grupo nesta fase." });
     }
-    await db.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+    await removeMembershipAndUnassign(db, teamId, userId);
     return { removedUserId: userId, left: true };
   }
 
@@ -120,6 +128,6 @@ export async function removeTeamMember(userId: number, teamId: number, targetUse
   if (target.role === "owner") {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O dono não pode ser removido do próprio grupo." });
   }
-  await db.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, targetUserId)));
+  await removeMembershipAndUnassign(db, teamId, targetUserId);
   return { removedUserId: targetUserId, left: false };
 }

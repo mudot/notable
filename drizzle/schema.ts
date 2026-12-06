@@ -54,6 +54,23 @@ export const teamMembers = pgTable("team_members", {
   userIdx: index("team_members_user_id_idx").on(table.userId),
 }));
 
+export const teamTasks = pgTable("team_tasks", {
+  id: serial("id").primaryKey(),
+  teamId: integer("teamId").notNull().references(() => teams.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 240 }).notNull(),
+  description: text("description"),
+  status: taskStatusEnum("status").default("todo").notNull(),
+  priority: taskPriorityEnum("priority").default("medium").notNull(),
+  assigneeId: integer("assigneeId").references(() => users.id, { onDelete: "set null" }),
+  createdById: integer("createdById").notNull().references(() => users.id, { onDelete: "cascade" }),
+  dueDate: timestamp("dueDate", { withTimezone: true, mode: "date" }),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({
+  teamIdx: index("team_tasks_team_id_idx").on(table.teamId),
+  assigneeIdx: index("team_tasks_assignee_id_idx").on(table.assigneeId),
+  dueIdx: index("team_tasks_due_date_idx").on(table.dueDate),
+}));
+
 export const categories = pgTable("categories", {
   id: serial("id").primaryKey(),
   userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -165,9 +182,10 @@ export const scans = pgTable("scans", {
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerCreatedIdx: index("scans_user_created_idx").on(table.userId, table.createdAt) }));
 
-export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates), calendarConnections: many(googleCalendarConnections), calendarEvents: many(taskCalendarEvents), attachments: many(taskAttachments), ownedTeams: many(teams), teamMemberships: many(teamMembers) }));
+export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates), calendarConnections: many(googleCalendarConnections), calendarEvents: many(taskCalendarEvents), attachments: many(taskAttachments), ownedTeams: many(teams), teamMemberships: many(teamMembers), assignedTeamTasks: many(teamTasks, { relationName: "teamTaskAssignee" }), createdTeamTasks: many(teamTasks, { relationName: "teamTaskCreator" }) }));
 export const teamsRelations = relations(teams, ({ one, many }) => ({ owner: one(users, { fields: [teams.ownerId], references: [users.id] }), members: many(teamMembers) }));
 export const teamMembersRelations = relations(teamMembers, ({ one }) => ({ team: one(teams, { fields: [teamMembers.teamId], references: [teams.id] }), user: one(users, { fields: [teamMembers.userId], references: [users.id] }) }));
+export const teamTasksRelations = relations(teamTasks, ({ one }) => ({ team: one(teams, { fields: [teamTasks.teamId], references: [teams.id] }), assignee: one(users, { fields: [teamTasks.assigneeId], references: [users.id], relationName: "teamTaskAssignee" }), creator: one(users, { fields: [teamTasks.createdById], references: [users.id], relationName: "teamTaskCreator" }) }));
 export const tasksRelations = relations(tasks, ({ one, many }) => ({ user: one(users, { fields: [tasks.userId], references: [users.id] }), category: one(categories, { fields: [tasks.categoryId], references: [categories.id] }), subtasks: many(subtasks), attachments: many(taskAttachments) }));
 export const categoriesRelations = relations(categories, ({ one, many }) => ({ user: one(users, { fields: [categories.userId], references: [users.id] }), tasks: many(tasks), taskTemplates: many(taskTemplates) }));
 export const subtasksRelations = relations(subtasks, ({ one }) => ({ user: one(users, { fields: [subtasks.userId], references: [users.id] }), task: one(tasks, { fields: [subtasks.taskId], references: [tasks.id] }) }));
@@ -180,6 +198,7 @@ export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 export type Team = typeof teams.$inferSelect;
 export type TeamMember = typeof teamMembers.$inferSelect;
+export type TeamTask = typeof teamTasks.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type Category = typeof categories.$inferSelect;
 export type Subtask = typeof subtasks.$inferSelect;

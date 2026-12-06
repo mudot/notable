@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import { appRouter } from "./routers";
 import { createPgliteTestDb } from "./testDb";
 import { closeDbForTests } from "./db";
-import { teamMembers, users } from "../drizzle/schema";
+import { teamMembers, teamTasks, tasks, users } from "../drizzle/schema";
 import type { TrpcContext } from "./_core/context";
 
 describe("Permissões de Grupos (tRPC + PGlite)", () => {
@@ -64,5 +65,42 @@ describe("Permissões de Grupos (tRPC + PGlite)", () => {
     await expect(callerFor(owner).team.removeMember({ teamId: group.id, userId: admin.id })).resolves.toMatchObject({ removedUserId: admin.id, left: false });
     await expect(callerFor(member).team.removeMember({ teamId: group.id })).resolves.toMatchObject({ removedUserId: member.id, left: true });
     await expect(callerFor(owner).team.removeMember({ teamId: group.id })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+
+  it("isola tarefas colaborativas entre grupos e exige responsável membro do grupo", async () => {
+    const ownerOne = await addPerson("team-task-owner-one");
+    const ownerTwo = await addPerson("team-task-owner-two");
+    const outsider = await addPerson("team-task-outsider");
+    const first = await callerFor(ownerOne).team.create({ name: "Tarefas privadas A" });
+    const second = await callerFor(ownerTwo).team.create({ name: "Tarefas privadas B" });
+    const created = await callerFor(ownerOne).team.tasks.create({ teamId: first.id, title: "Revisar proposta", priority: "urgent", assigneeId: ownerOne.id });
+    expect(await callerFor(ownerOne).team.tasks.list({ teamId: first.id })).toEqual([expect.objectContaining({ id: created.id, title: "Revisar proposta", priority: "urgent", assigneeName: ownerOne.name })]);
+    expect(await callerFor(ownerTwo).team.tasks.list({ teamId: second.id })).toEqual([]);
+    await expect(callerFor(ownerTwo).team.tasks.list({ teamId: first.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(callerFor(outsider).team.tasks.list({ teamId: first.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(callerFor(ownerOne).team.tasks.create({ teamId: first.id, title: "Atribuição inválida", assigneeId: outsider.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(callerFor().team.tasks.list({ teamId: first.id })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("limpa a atribuição quando um membro sai do grupo", async () => {
+    const owner = await addPerson("unassign-owner");
+    const member = await addPerson("unassign-member");
+    const group = await callerFor(owner).team.create({ name: "Saída e responsável" });
+    await db.insert(teamMembers).values({ teamId: group.id, userId: member.id, role: "member" });
+    const task = await callerFor(owner).team.tasks.create({ teamId: group.id, title: "Tarefa atribuída", assigneeId: member.id });
+    await callerFor(member).team.removeMember({ teamId: group.id });
+    await expect(callerFor(owner).team.tasks.list({ teamId: group.id })).resolves.toEqual([expect.objectContaining({ id: task.id, assigneeId: null })]);
+  });
+
+  it("compartilha uma cópia de tarefa pessoal sem alterar a origem", async () => {
+    const owner = await addPerson("share-personal-owner");
+    const group = await callerFor(owner).team.create({ name: "Compartilhamento" });
+    const [personal] = await db.insert(tasks).values({ userId: owner.id, title: "Preparar reunião", description: "Levar pauta", priority: "high", status: "in_progress", dueAt: new Date("2026-12-20T15:00:00.000Z") }).returning();
+    const shared = await callerFor(owner).team.tasks.sharePersonal({ teamId: group.id, taskId: personal.id });
+    expect(shared).toMatchObject({ title: "Preparar reunião" });
+    const [copy] = await db.select().from(teamTasks).where(eq(teamTasks.id, shared.id)).limit(1);
+    expect(copy).toMatchObject({ teamId: group.id, title: personal.title, description: personal.description, priority: "high", status: "in_progress", dueDate: personal.dueAt, assigneeId: owner.id, createdById: owner.id });
+    expect(await callerFor(owner).task.list()).toEqual([expect.objectContaining({ id: personal.id, title: personal.title, description: "Levar pauta", priority: "high", status: "in_progress" })]);
+    await expect(callerFor(owner).team.tasks.sharePersonal({ teamId: group.id, taskId: 999999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

@@ -14,6 +14,7 @@ import { attachmentService, attachmentsConfigured } from "./taskAttachments";
 import { normalizeRecurrenceRule, nextInstanceRule, nextRecurrenceDate, type TaskRecurrenceRule } from "../shared/taskRecurrence";
 import { scanService } from "./scanService";
 import { createTeam, inviteTeamMember, listTeamMembers, listTeams, removeTeamMember } from "./teamService";
+import { createTeamTask, deleteTeamTask, listTeamTasks, sharePersonalTask, updateTeamTask } from "./teamTaskService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -144,6 +145,29 @@ export const appRouter = router({
       .query(({ ctx, input }) => listTeamMembers(ctx.user.id, input.teamId)),
     removeMember: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), userId: z.number().int().positive().optional() }))
       .mutation(({ ctx, input }) => removeTeamMember(ctx.user.id, input.teamId, input.userId)),
+    tasks: router({
+      list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() }))
+        .query(({ ctx, input }) => listTeamTasks(ctx.user.id, input.teamId)),
+      create: protectedProcedure.input(z.object({
+        teamId: z.number().int().positive(),
+        title: z.string().trim().min(1, "Informe um título.").max(240),
+        description: z.string().max(10000).nullable().optional(),
+        status: statusSchema.default("todo"),
+        priority: prioritySchema.default("medium"),
+        assigneeId: z.number().int().positive().nullable().optional(),
+        dueDate: z.coerce.date().nullable().optional(),
+      })).mutation(({ ctx, input }) => createTeamTask(ctx.user.id, input)),
+      update: protectedProcedure.input(z.object({
+        teamId: z.number().int().positive(), id: z.number().int().positive(),
+        status: statusSchema.optional(), priority: prioritySchema.optional(),
+        assigneeId: z.number().int().positive().nullable().optional(), dueDate: z.coerce.date().nullable().optional(),
+      }).refine(({ status, priority, assigneeId, dueDate }) => status !== undefined || priority !== undefined || assigneeId !== undefined || dueDate !== undefined, "Informe ao menos um campo para atualizar."))
+        .mutation(({ ctx, input }) => updateTeamTask(ctx.user.id, input)),
+      sharePersonal: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive() }))
+        .mutation(({ ctx, input }) => sharePersonalTask(ctx.user.id, input.teamId, input.taskId)),
+      delete: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), id: z.number().int().positive() }))
+        .mutation(({ ctx, input }) => deleteTeamTask(ctx.user.id, input.teamId, input.id)),
+    }),
   }),
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),

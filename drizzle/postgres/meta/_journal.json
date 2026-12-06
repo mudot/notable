@@ -29,6 +29,13 @@
       "when": 1796591413700,
       "tag": "0003_teams_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796592720779,
+      "tag": "0004_team_tasks",
+      "breakpoints": true
     }
   ]
 }
