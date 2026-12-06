@@ -36,7 +36,7 @@ function databaseErrorDetails(error: unknown, depth = 0): Record<string, unknown
 }
 
 function createDb(connectionString: string) {
-  const client = postgres(connectionString, { prepare: false });
+  const client = postgres(connectionString, { prepare: false, ssl: 'require' });
   _client = client;
   return drizzle(client);
 }
