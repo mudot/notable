@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { detectScannerCorners, extractScannerPaper, isValidScannerCorners, mapEditorCornersToPixels, renderScannerFilter, type ScannerCorners } from "../client/src/lib/scannerEngine";
+import { detectScannerCorners, extractScannerPaper, isValidScannerCorners, mapDisplayedPointToPixels, mapEditorCornersToPixels, renderScannerFilter, type ScannerCorners } from "../client/src/lib/scannerEngine";
 
 const filterMock = vi.hoisted(() => vi.fn((canvas: HTMLCanvasElement, filter: "text" | "bw") => { (canvas as unknown as { selected: string }).selected = filter; return canvas; }));
 const extractMock = vi.hoisted(() => vi.fn());
@@ -20,6 +20,10 @@ describe("Scanner engine helpers", () => {
   });
   it("maps SVG editor coordinates into source canvas pixels", () => {
     expect(mapEditorCornersToPixels(corners, 10, 10, 200, 100)).toEqual({ topLeftCorner: { x: 20, y: 20 }, topRightCorner: { x: 180, y: 20 }, bottomRightCorner: { x: 180, y: 80 }, bottomLeftCorner: { x: 20, y: 80 } });
+  });
+  it("converts screen coordinates back to natural pixels at any zoom without scaling twice", () => {
+    expect(mapDisplayedPointToPixels({ x: 250, y: 125 }, 1000, 750, 4000, 3000)).toEqual({ x: 1000, y: 500 });
+    expect(mapDisplayedPointToPixels({ x: 6000, y: 4500 }, 6000, 4500, 4000, 3000)).toEqual({ x: 4000, y: 3000 });
   });
   it("rejects incomplete or non-finite detected corners and skips the SVG/warp path", async () => {
     const incomplete = { ...corners, bottomRightCorner: undefined };

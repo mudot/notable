@@ -53,6 +53,10 @@ function safeFileName(name: string) {
   return cleaned;
 }
 
+function defaultScanTitle() {
+  return `Scan_${new Date().toISOString().slice(0, 10)}`;
+}
+
 const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
 export const scanService = {
@@ -77,9 +81,9 @@ export const scanService = {
     return { id, signedUrl: data.signedUrl, path: data.path, token: data.token };
   },
 
-  async uploadFile(userId: number, subject: string, input: { originalName: string; mimeType: string; buffer: Buffer }) {
+  async uploadFile(userId: number, subject: string, input: { originalName: string; title?: string; mimeType: string; buffer: Buffer }) {
     if (!isUuid(subject)) throw new TRPCError({ code: "UNAUTHORIZED", message: "Identidade Supabase inválida para o upload." });
-    const fileName = safeFileName(input.originalName);
+    const fileName = safeFileName(input.title?.trim() || defaultScanTitle());
     const detectedMime = detectScanMimeType(input.buffer);
     if (!input.buffer.length || input.buffer.length > MAX_SCAN_BYTES) {
       throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "A imagem deve ter entre 1 byte e 25 MB." });

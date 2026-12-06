@@ -8,7 +8,7 @@ import { ENV } from "./_core/env";
 
 const receiveImage = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_SCAN_BYTES, files: 1, fields: 0, parts: 1 },
+  limits: { fileSize: MAX_SCAN_BYTES, files: 1, fields: 1, parts: 2 },
 });
 
 const requireSupabaseUser: RequestHandler = (req, res, next) => {
@@ -73,6 +73,7 @@ const upload: RequestHandler = (req, res) => {
     }
     const result = await scanService.uploadFile(user.id, user.openId, {
       originalName: file.originalname,
+      title: typeof req.body?.title === "string" ? req.body.title : "",
       mimeType: file.mimetype,
       buffer: file.buffer,
     });

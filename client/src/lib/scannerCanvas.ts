@@ -36,6 +36,7 @@ export function drawScannerImage(
   image: HTMLImageElement,
   filter: ScanFilter,
   canvas: HTMLCanvasElement,
+  maxDimension = 2000,
 ): ScannerCanvasDimensions {
   const naturalWidth = image.naturalWidth || image.width;
   const naturalHeight = image.naturalHeight || image.height;
@@ -43,7 +44,7 @@ export function drawScannerImage(
     throw new Error("A imagem carregada não possui dimensões válidas.");
   }
 
-  const dimensions = resizedDimensions(naturalWidth, naturalHeight);
+  const dimensions = resizedDimensions(naturalWidth, naturalHeight, maxDimension);
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Não foi possível inicializar o canvas do Scanner.");
 

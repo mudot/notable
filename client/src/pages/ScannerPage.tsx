@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { type ScanFilter } from "@/lib/scannerFilters";
 import { drawScannerImage, loadLocalScannerImage } from "@/lib/scannerCanvas";
-import ScannerCornerEditor, { imageCorners } from "@/components/ScannerCornerEditor";
+import ScannerCornerEditor, { imageCorners, type ScannerZoom } from "@/components/ScannerCornerEditor";
 import { detectScannerCorners, extractScannerPaper, mapEditorCornersToPixels, cloneScannerCanvas, renderScannerFilter, type ScannerCorners } from "@/lib/scannerEngine";
 import { fetchWithSupabaseAuthRetry } from "@/lib/supabaseUploadAuth";
 import { supabase } from "@/lib/supabase";
@@ -69,6 +69,8 @@ export default function ScannerPage() {
   const [search, setSearch] = useState("");
   const [currentScanId, setCurrentScanId] = useState<string | null>(null);
   const [ocrText, setOcrText] = useState("");
+  const [scanTitle, setScanTitle] = useState("");
+  const [zoom, setZoom] = useState<ScannerZoom>("fit");
   const utils = trpc.useUtils();
   const list = trpc.scan.list.useQuery();
   const saveOcr = trpc.scan.saveOcrText.useMutation();
@@ -82,10 +84,13 @@ export default function ScannerPage() {
   }, []);
 
   const persistFinalCanvas = async (canvas: HTMLCanvasElement) => {
+    const title = scanTitle.trim();
+    if (!title) throw new Error("Informe um nome para o arquivo antes de salvar.");
     const blob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(result => result ? resolve(result) : reject(new Error("Não foi possível preparar a imagem final.")), "image/jpeg", 0.92);
     });
     const form = new FormData();
+    form.append("title", title);
     form.append("file", blob, "digitalizacao-retificada.jpg");
     const response = await fetchWithSupabaseAuthRetry(supabase, "/api/scans/upload", { method: "POST", body: form });
     const payload = await response.json().catch(() => ({}));
@@ -100,9 +105,10 @@ export default function ScannerPage() {
     confirmingRef.current = true;
     setBusy(true);
     try {
-      const source = sourceCanvasRef.current;
-      if (!source) throw new Error("A imagem original do Scanner não está disponível.");
-      const pixelCorners = mapEditorCornersToPixels(editorCorners, viewWidth, viewHeight, source.width, source.height);
+      if (!image) throw new Error("A imagem original do Scanner não está disponível.");
+      const source = document.createElement("canvas");
+      const dimensions = drawScannerImage(image, "original", source, Number.POSITIVE_INFINITY);
+      const pixelCorners = mapEditorCornersToPixels(editorCorners, viewWidth, viewHeight, dimensions.canvasWidth, dimensions.canvasHeight);
       const rectified = await extractScannerPaper(source, pixelCorners);
       originalFinalRef.current = cloneScannerCanvas(rectified);
       const filteredCanvas = document.createElement("canvas");
@@ -128,11 +134,15 @@ export default function ScannerPage() {
 
     let cancelled = false;
     const sourceCanvas = document.createElement("canvas");
+    let naturalWidth = 0;
+    let naturalHeight = 0;
     sourceCanvasRef.current = sourceCanvas;
 
     try {
       const dimensions = drawScannerImage(image, "original", sourceCanvas);
-      setSourceSize({ width: dimensions.canvasWidth, height: dimensions.canvasHeight });
+      naturalWidth = dimensions.naturalWidth;
+      naturalHeight = dimensions.naturalHeight;
+      setSourceSize({ width: dimensions.naturalWidth, height: dimensions.naturalHeight });
       void renderScannerFilter(sourceCanvas, filterRef.current, previewCanvas);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível mostrar a imagem.");
@@ -142,7 +152,10 @@ export default function ScannerPage() {
     void (async () => {
       const detected = await detectScannerCorners(sourceCanvas);
       if (cancelled) return;
-      setCorners(detected ?? imageCorners(sourceCanvas.width, sourceCanvas.height));
+      const naturalCorners = detected
+        ? mapEditorCornersToPixels(detected, sourceCanvas.width, sourceCanvas.height, naturalWidth, naturalHeight)
+        : null;
+      setCorners(naturalCorners ?? imageCorners(naturalWidth, naturalHeight));
     })().catch(() => {
       if (!cancelled) toast.error("A imagem foi carregada, mas não foi possível iniciar o ajuste de cantos.");
     });
@@ -157,6 +170,11 @@ export default function ScannerPage() {
     if (!finalized || !finalCanvas || !canvasRef.current) return;
     void renderScannerFilter(originalFinalRef.current ?? finalCanvasRef.current ?? finalCanvas, filterRef.current, canvasRef.current);
   }, [finalized, finalCanvas]);
+
+  useEffect(() => {
+    if (!image || finalized || !corners || !canvasRef.current || !sourceCanvasRef.current) return;
+    void renderScannerFilter(sourceCanvasRef.current, filterRef.current, canvasRef.current);
+  }, [image, finalized, Boolean(corners)]);
 
   const load = async (file: File) => {
     setBusy(true);
@@ -173,6 +191,8 @@ export default function ScannerPage() {
     setFinalized(false);
     setCurrentScanId(null);
     setOcrText("");
+    setScanTitle(file.name.replace(/\.[^/.]+$/, "").trim() || `Scan_${new Date().toISOString().slice(0, 10)}`);
+    setZoom("fit");
     try {
       const localImage = await loadLocalScannerImage(file);
       const objectUrl = URL.createObjectURL(file);
@@ -212,6 +232,8 @@ export default function ScannerPage() {
     setFinalized(false);
     setCurrentScanId(null);
     setOcrText("");
+    setScanTitle("");
+    setZoom("fit");
     setFilter("original");
     filterRef.current = "original";
   };
@@ -292,6 +314,21 @@ export default function ScannerPage() {
       <section className="settings-card">
         <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}><FileImage /> Escolher imagem</Button>
         {image && <>
+          <label htmlFor="scanner-title" style={{ display: "grid", gap: 6, maxWidth: 480, marginTop: 16 }}>
+            <span>Nome do arquivo</span>
+            <input id="scanner-title" type="text" required maxLength={255} value={scanTitle} onChange={event => setScanTitle(event.target.value)} placeholder="Ex.: recibo de dezembro" />
+          </label>
+          {!finalized && <label htmlFor="scanner-zoom" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
+            <span>Zoom</span>
+            <select id="scanner-zoom" value={zoom} onChange={event => setZoom(event.target.value as ScannerZoom)}>
+              <option value="fit">Ajustar</option>
+              <option value="25">25%</option>
+              <option value="50">50%</option>
+              <option value="75">75%</option>
+              <option value="100">100%</option>
+              <option value="150">150%</option>
+            </select>
+          </label>}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "16px 0" }}>
               {(["original", "gray", "text", "bw", "contrast"] as ScanFilter[]).map(value => (
                 <Button key={value} disabled={busy} variant={filter === value ? "default" : "outline"} onClick={() => {
@@ -305,7 +342,7 @@ export default function ScannerPage() {
                 </Button>
               ))}
             </div>
-          {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} onChange={setCorners} onConfirm={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)}><canvas key="scan-canvas" ref={canvasRef} style={{ display: filter === "original" ? "none" : "block", width: "100%", height: "auto" }} /></ScannerCornerEditor> : <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />}
+          {!finalized && corners && imageUrl ? <ScannerCornerEditor width={sourceSize.width} height={sourceSize.height} corners={corners} imageSrc={imageUrl} showSourceImage={filter === "original"} zoom={zoom} onChange={setCorners} onConfirm={() => void confirmRef.current(corners, sourceSize.width, sourceSize.height)}><canvas key="scan-canvas" ref={canvasRef} style={{ display: "block", width: "100%", height: "100%" }} /></ScannerCornerEditor> : <canvas key="scan-canvas" ref={canvasRef} style={{ maxWidth: "100%", height: "auto" }} />}
           {finalized ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
               <Button onClick={() => void exportPdf()}><FileText /> PDF</Button>

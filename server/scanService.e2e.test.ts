@@ -76,15 +76,24 @@ describe("Scanner E2E com PGlite e Storage mockado", () => {
 
   it("faz upload no backend com a identidade autenticada e devolve URL assinada", async () => {
     const bytes = Buffer.from([0xff, 0xd8, 0xff, 0x01]);
-    const result = await scanService.uploadFile(owner, ownerSub, { originalName: "C:\\tmp\\foto.jpg", mimeType: "image/jpeg", buffer: bytes });
-    expect(result).toMatchObject({ name: "foto.jpg", mimeType: "image/jpeg", sizeBytes: bytes.length });
+    const result = await scanService.uploadFile(owner, ownerSub, { originalName: "C:\\tmp\\foto.jpg", title: "Minha digitalização", mimeType: "image/jpeg", buffer: bytes });
+    expect(result).toMatchObject({ name: "Minha digitalização", mimeType: "image/jpeg", sizeBytes: bytes.length });
     expect(result.downloadUrl).toContain("storage.test/download/");
     const expectedPath = `${ownerSub}/scans/${result.id}`;
     expect(mocks.upload).toHaveBeenCalledWith(expectedPath, bytes, { contentType: "image/jpeg", upsert: false });
     expect(mocks.createClient).toHaveBeenCalledWith("https://storage.test", "test-only");
     expect(mocks.from).toHaveBeenCalledWith("notable-task-attachments");
     const [row] = await db.select().from(scans).where(eq(scans.id, result.id));
-    expect(row).toMatchObject({ userId: owner, storagePath: expectedPath, name: "foto.jpg", mimeType: "image/jpeg", sizeBytes: bytes.length });
+    expect(row).toMatchObject({ userId: owner, storagePath: expectedPath, name: "Minha digitalização", mimeType: "image/jpeg", sizeBytes: bytes.length });
+  });
+
+  it("usa um nome padrão não vazio quando o título enviado está vazio", async () => {
+    const result = await scanService.uploadFile(owner, ownerSub, {
+      originalName: "retificada.jpg", title: "   ", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0x01]),
+    });
+    expect(result.name).toMatch(/^Scan_\d{4}-\d{2}-\d{2}$/);
+    const [row] = await db.select().from(scans).where(eq(scans.id, result.id));
+    expect(row.name).toBe(result.name);
   });
 
   it("rejeita MIME declarado que não corresponde à assinatura do ficheiro", async () => {

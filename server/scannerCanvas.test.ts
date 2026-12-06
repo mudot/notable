@@ -35,6 +35,17 @@ describe("Scanner local image rendering", () => {
     expect(context.filter).toBe("none");
   });
 
+  it("can draw a separate full-resolution canvas for the final perspective crop", () => {
+    const context = { filter: "", drawImage: vi.fn() };
+    const canvas = { width: 0, height: 0, getContext: vi.fn(() => context) } as unknown as HTMLCanvasElement;
+    const image = { naturalWidth: 4032, naturalHeight: 3024, width: 4032, height: 3024 } as HTMLImageElement;
+
+    const dimensions = drawScannerImage(image, "original", canvas, Number.POSITIVE_INFINITY);
+
+    expect(dimensions).toEqual({ naturalWidth: 4032, naturalHeight: 3024, canvasWidth: 4032, canvasHeight: 3024 });
+    expect(context.drawImage).toHaveBeenCalledWith(image, 0, 0, 4032, 3024);
+  });
+
   it("waits for the local Object URL image to load and releases the URL", async () => {
     const file = new Blob(["image-bytes"], { type: "image/png" });
     const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:scanner-preview");

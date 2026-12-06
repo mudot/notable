@@ -75,6 +75,16 @@ export function mapEditorCornersToPixels(corners: ScannerCorners, viewWidth: num
   return Object.fromEntries(Object.entries(corners).map(([key, point]) => [key, { x: Math.round(point.x * scaleX), y: Math.round(point.y * scaleY) }])) as ScannerCorners;
 }
 
+export function mapDisplayedPointToPixels(point: Point, displayWidth: number, displayHeight: number, pixelWidth: number, pixelHeight: number): Point {
+  if (![point.x, point.y, displayWidth, displayHeight, pixelWidth, pixelHeight].every(Number.isFinite) || displayWidth <= 0 || displayHeight <= 0 || pixelWidth <= 0 || pixelHeight <= 0) {
+    throw new Error("As dimensões do editor ainda não estão disponíveis.");
+  }
+  return {
+    x: Math.max(0, Math.min(pixelWidth, (point.x / displayWidth) * pixelWidth)),
+    y: Math.max(0, Math.min(pixelHeight, (point.y / displayHeight) * pixelHeight)),
+  };
+}
+
 export async function extractScannerPaper(source: HTMLCanvasElement, corners: ScannerCorners): Promise<HTMLCanvasElement> {
   if (!isValidScannerCorners(corners)) throw new Error("Os quatro cantos do documento não estão prontos.");
   if (!source.width || !source.height) throw new Error("A imagem original ainda não tem dimensões válidas.");
