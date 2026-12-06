@@ -7,6 +7,17 @@ import { ENV } from "./env";
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
+function sanitizeAuthDiagnostic(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value
+    .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[JWT REDACTED]")
+    .replace(/\bsb_(?:publishable|secret)_[A-Za-z0-9_-]+\b/g, "[SUPABASE KEY REDACTED]")
+    .replace(/[A-Za-z0-9_-]{80,}/g, "[LONG VALUE REDACTED]")
+    .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[EMAIL REDACTED]")
+    .slice(0, 300);
+}
+
 class SDKServer {
   async authenticateRequest(req: Request): Promise<User> {
     const authorization = req.headers.authorization;
@@ -19,15 +30,17 @@ class SDKServer {
     // Request-scoped Auth client: getUser validates the supplied token with Supabase Auth.
     // This key may be the legacy anon key or a newer sb_publishable_ key; never use service role here.
     const authClient = createClient(ENV.supabaseUrl, ENV.supabaseAnonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
+      auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
     });
     const { data, error } = await authClient.auth.getUser(token);
     const verified = data.user;
     if (error || !verified?.id) {
-      // Keep diagnostics strictly metadata-only; never log a JWT or error body.
-      console.warn("[supabase-auth] getUser rejected access token", {
+      // Log only bounded, sanitized fields; never serialize the SDK error object or JWT.
+      console.error("[supabase-auth] getUser rejected access token", {
         status: error?.status ?? null,
         errorType: error?.name ?? null,
+        code: sanitizeAuthDiagnostic(error?.code),
+        message: sanitizeAuthDiagnostic(error?.message),
       });
       throw ForbiddenError("Invalid Supabase access token");
     }

@@ -42,7 +42,7 @@ describe("Supabase Auth access-token verification", () => {
     const user = await sdk.authenticateRequest(request("opaque-access-token"));
 
     expect(authMocks.createClient).toHaveBeenCalledWith(url, "sb_publishable_test_key", {
-      auth: { persistSession: false, autoRefreshToken: false },
+      auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
     });
     expect(authMocks.getUser).toHaveBeenCalledWith("opaque-access-token");
     expect(db.upsertUser).toHaveBeenCalledWith(expect.objectContaining({
@@ -58,6 +58,27 @@ describe("Supabase Auth access-token verification", () => {
 
     await expect(sdk.authenticateRequest(request("invalid-token"))).rejects.toThrow();
     expect(db.upsertUser).not.toHaveBeenCalled();
+  });
+
+  it("logs useful sanitized Auth error fields without logging the access token", async () => {
+    vi.stubEnv("SUPABASE_URL", url);
+    vi.stubEnv("SUPABASE_ANON_KEY", "sb_publishable_test_key");
+    const accessToken = "secret-access-token-that-must-not-appear-in-logs";
+    authMocks.getUser.mockResolvedValue({
+      data: { user: null },
+      error: Object.assign(new Error(`Invalid JWT for Bearer ${accessToken}`), { status: 401, code: "bad_jwt" }),
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(sdk.authenticateRequest(request(accessToken))).rejects.toThrow();
+
+    expect(log).toHaveBeenCalledWith("[supabase-auth] getUser rejected access token", {
+      status: 401,
+      errorType: "Error",
+      code: "bad_jwt",
+      message: "Invalid JWT for Bearer [REDACTED]",
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(accessToken);
   });
 
   it("requires a configured URL and public API key for Auth validation", async () => {
