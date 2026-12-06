@@ -21,6 +21,20 @@ export async function getActiveSupabaseAccessToken(client:SupabaseAuthSessionCli
  return session.access_token;
 }
 
+/** Produz o header Bearer para chamadas tRPC; renova preventivamente tokens quase expirados. */
+export async function getSupabaseTrpcHeaders(client:SupabaseAuthSessionClient, nowSeconds=Math.floor(Date.now()/1000)) {
+ let result=await client.auth.getSession();
+ if(result.error) throw new Error("Não foi possível validar sua sessão para acessar o servidor.");
+ let session=result.data.session;
+ if(!session?.access_token) return {};
+ if(session.expires_at!==undefined && session.expires_at<=nowSeconds+60){
+  result=await client.auth.refreshSession();
+  if(result.error || !result.data.session?.access_token) throw new Error("Sua sessão expirou e não pôde ser renovada. Entre novamente.");
+  session=result.data.session;
+ }
+ return { Authorization:`Bearer ${session.access_token}` };
+}
+
 /** Envia com o access token atual; se o servidor devolver 401, renova e repete uma única vez. */
 export async function fetchWithSupabaseAuthRetry(
  client:SupabaseAuthSessionClient,

@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
 import { supabase } from "@/lib/supabase";
+import { getSupabaseTrpcHeaders } from "@/lib/supabaseUploadAuth";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -29,10 +30,7 @@ const trpcClient = trpc.createClient({
   links: [httpBatchLink({
     url: "/api/trpc",
     transformer: superjson,
-    async headers() {
-      const { data } = await supabase.auth.getSession();
-      return data.session?.access_token ? { Authorization: `Bearer ${data.session.access_token}` } : {};
-    },
+    async headers() { return getSupabaseTrpcHeaders(supabase); },
     fetch(input, init) { return globalThis.fetch(input, { ...(init ?? {}), credentials: "include" }); },
   })],
 });

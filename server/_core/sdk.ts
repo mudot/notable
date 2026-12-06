@@ -44,7 +44,7 @@ class SDKServer {
       lastSignedIn: new Date(),
     });
     const user = await db.getUserByOpenId(verified.id);
-    if (!user) throw ForbiddenError("User not found");
+    if (!user) throw new Error("Authenticated Supabase user could not be synchronized to the application database");
     return user;
   }
 }
