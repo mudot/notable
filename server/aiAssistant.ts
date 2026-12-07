@@ -11,10 +11,10 @@ import { listExternalGoogleCalendarEvents } from "./googleCalendarService";
 
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
 const GEMINI_MODEL = "gemini-3.8-flash";
-const GEMINI_FALLBACK_MODEL = "gemini-2.5-flash";
-const GEMINI_TIMEOUT_MS = 20_000;
-const MAX_TOOL_CALLS_PER_ROUND = 3;
-const MAX_TOOL_ROUNDS = 2;
+const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_TIMEOUT_MS = 45_000;
+const MAX_TOOL_CALLS_PER_MESSAGE = 5;
+const MAX_TOOL_ROUNDS = 5;
 
 function cleanUntrustedText(value: string, maxLength = 4000) {
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ").slice(0, maxLength).trim();
@@ -47,7 +47,7 @@ const priorityLabel = { low: "baixa", medium: "média", high: "alta", urgent: "u
 function createGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O assistente de IA não está configurado neste ambiente." });
-  return new OpenAI({ baseURL: GEMINI_BASE_URL, apiKey, timeout: GEMINI_TIMEOUT_MS, maxRetries: 1 });
+  return new OpenAI({ baseURL: GEMINI_BASE_URL, apiKey, timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 });
 }
 
 type GeminiFailure = {
@@ -57,10 +57,10 @@ type GeminiFailure = {
   message: string;
 };
 function classifyGeminiError(error: unknown): GeminiFailure {
-  const value = error && typeof error === "object" ? error as { status?: unknown; name?: unknown; cause?: unknown } : {};
+  const value = error && typeof error === "object" ? error as { status?: unknown; name?: unknown; message?: unknown; cause?: unknown } : {};
   const status = typeof value.status === "number" ? value.status : undefined;
   const cause = value.cause && typeof value.cause === "object" ? value.cause as { code?: unknown } : {};
-  const timeout = status === 408 || status === 504 || value.name === "APIConnectionTimeoutError" || value.name === "AbortError" || cause.code === "ETIMEDOUT" || cause.code === "ECONNABORTED";
+  const timeout = status === 408 || status === 504 || value.name === "APIConnectionTimeoutError" || value.name === "AbortError" || cause.code === "ETIMEDOUT" || cause.code === "ECONNABORTED" || /time(?:d\s*out|out)/i.test(String(value.message ?? ""));
   if (status === 401 || status === 403) return { kind: "invalid_key", status, code: "PRECONDITION_FAILED", message: "A conexão com o serviço de IA está com uma credencial inválida. Avise a equipe responsável." };
   if (status === 429) return { kind: "rate_limit", status, code: "TOO_MANY_REQUESTS", message: "O assistente está processando muitas solicitações no momento. Aguarde um instante e tente novamente." };
   if (timeout) return { kind: "timeout", status, code: "GATEWAY_TIMEOUT", message: "O assistente demorou para responder. Tente novamente em instantes." };
@@ -82,15 +82,31 @@ function geminiDiagnostic(error: unknown) {
   const responseError = responseData.error;
   const rawMessage = responseError?.message ?? body.message ?? value.message;
   const rawCode = responseError?.code ?? body.code ?? value.code;
-  const redact = (input: unknown, maxLength: number) => String(input ?? "").replace(/\b(?:sk|dp|rk)-[A-Za-z0-9_-]{8,}\b/gi, "[REDACTED]")
-    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
-    .replace(/(api[-_ ]?key\s*[:=]\s*)[^\s,;]+/gi, "$1[REDACTED]")
-    .replace(/[\u0000-\u001F\u007F]/g, " ").slice(0, maxLength);
+  const configuredApiKey = process.env.GEMINI_API_KEY?.trim();
+  const redact = (input: unknown, maxLength: number) => {
+    let text = String(input ?? "").replace(/\b(?:sk|dp|rk)-[A-Za-z0-9_-]{8,}\b/gi, "[REDACTED]")
+      .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[REDACTED]")
+      .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
+      .replace(/(api[-_ ]?key\s*[:=]\s*)[^\s,;]+/gi, "$1[REDACTED]")
+      .replace(/[\u0000-\u001F\u007F]/g, " ");
+    if (configuredApiKey) text = text.replaceAll(configuredApiKey, "[REDACTED]");
+    return text.slice(0, maxLength);
+  };
+  const rawDetails = value.response?.data ?? value.error;
+  let details: string | undefined;
+  if (rawDetails !== undefined) {
+    try {
+      details = redact(typeof rawDetails === "string" ? rawDetails : JSON.stringify(rawDetails), 1600);
+    } catch {
+      details = "Detalhes do provedor indisponíveis.";
+    }
+  }
   const status = typeof value.response?.status === "number" ? value.response.status : typeof value.status === "number" ? value.status : undefined;
   return {
     status,
     code: rawCode === undefined ? undefined : redact(rawCode, 100),
     message: redact(rawMessage, 800) || "Sem mensagem do provedor.",
+    details,
   };
 }
 
@@ -106,14 +122,28 @@ function logGeminiFailure(error: unknown) {
   return failure;
 }
 
-async function createCompletion(client: OpenAI, messages: ChatCompletionMessageParam[]) {
+async function createCompletion(client: OpenAI, messages: ChatCompletionMessageParam[], allowTools = true) {
+  const request = (model: string) => client.chat.completions.create({
+    model,
+    messages,
+    ...(allowTools ? { tools: toolDefinitions, tool_choice: "auto" as const } : { tool_choice: "none" as const }),
+    max_tokens: 700,
+  });
+  const startedAt = Date.now();
+  console.info("[Gemini] Iniciando requisição de chat.", { model: GEMINI_MODEL, toolsEnabled: allowTools });
   try {
-    return await client.chat.completions.create({ model: GEMINI_MODEL, messages, tools: toolDefinitions, tool_choice: "auto", max_tokens: 700 });
+    const result = await request(GEMINI_MODEL);
+    console.info("[Gemini] Resposta recebida.", { model: GEMINI_MODEL, durationMs: Date.now() - startedAt });
+    return result;
   } catch (error) {
     if (isGeminiModelUnavailable(error)) {
       console.warn("[Gemini] Modelo principal indisponível; tentando o fallback Flash.", { model: GEMINI_FALLBACK_MODEL, ...geminiDiagnostic(error) });
+      const fallbackStartedAt = Date.now();
+      console.info("[Gemini] Iniciando requisição com o modelo fallback.", { model: GEMINI_FALLBACK_MODEL, toolsEnabled: allowTools });
       try {
-        return await client.chat.completions.create({ model: GEMINI_FALLBACK_MODEL, messages, tools: toolDefinitions, tool_choice: "auto", max_tokens: 700 });
+        const result = await request(GEMINI_FALLBACK_MODEL);
+        console.info("[Gemini] Resposta do fallback recebida.", { model: GEMINI_FALLBACK_MODEL, durationMs: Date.now() - fallbackStartedAt });
+        return result;
       } catch (fallbackError) {
         const failure = logGeminiFailure(fallbackError);
         throw new TRPCError({ code: failure.code, message: failure.message });
@@ -150,18 +180,28 @@ export async function chatWithTaskAssistant(userId: number, rawInput: unknown) {
   const explicitlyRequestsUpdate = !negatesAction && /\b(altere|alterar|edite|editar|atualize|atualizar|mude|mudar|marque como|conclua|concluir|reabra|reabrir|adiantar|atrase)\b/.test(latestRequest);
   let rejectedAction = false;
   let finalContent = "";
+  let toolCallsExecuted = 0;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-    const result = await createCompletion(geminiClient, messages);
+    const result = await createCompletion(geminiClient, messages, toolCallsExecuted < MAX_TOOL_CALLS_PER_MESSAGE);
     const choice = result.choices?.[0]?.message;
     if (!choice) throw new TRPCError({ code: "BAD_GATEWAY", message: "O assistente não retornou uma resposta. Tente novamente." });
-    const calls = (choice.tool_calls ?? []).filter(call => call.type === "function").slice(0, MAX_TOOL_CALLS_PER_ROUND);
+    const calls = (choice.tool_calls ?? []).filter(call => call.type === "function");
     finalContent = typeof choice.content === "string" ? cleanUntrustedText(choice.content, 4000) : "";
     if (!calls.length) break;
+    // Repassar a mensagem original mantém tool_calls[].extra_content.google.thought_signature.
     messages.push(choice as ChatCompletionMessageParam);
+    const toolsStartedAt = Date.now();
+    const callsExecutedBeforeRound = toolCallsExecuted;
 
     for (const call of calls) {
       let output: unknown = { error: "Argumentos inválidos ou ferramenta não disponível." };
+      if (toolCallsExecuted >= MAX_TOOL_CALLS_PER_MESSAGE) {
+        output = { error: "Limite de cinco chamadas de ferramenta por mensagem atingido." };
+        messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
+        continue;
+      }
+      toolCallsExecuted += 1;
       try {
         const args: unknown = JSON.parse(call.function.arguments);
         if (call.function.name === "create_task") {
@@ -215,7 +255,14 @@ export async function chatWithTaskAssistant(userId: number, rawInput: unknown) {
       }
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
     }
-    if (round === MAX_TOOL_ROUNDS - 1) finalContent = "";
+    console.info("[Gemini] Ferramentas processadas.", { count: calls.length, executed: toolCallsExecuted - callsExecutedBeforeRound, totalExecuted: toolCallsExecuted, durationMs: Date.now() - toolsStartedAt });
+    if (toolCallsExecuted >= MAX_TOOL_CALLS_PER_MESSAGE || round === MAX_TOOL_ROUNDS - 1) {
+      const finalResult = await createCompletion(geminiClient, messages, false);
+      const finalChoice = finalResult.choices?.[0]?.message;
+      if (!finalChoice) throw new TRPCError({ code: "BAD_GATEWAY", message: "O assistente não retornou uma resposta. Tente novamente." });
+      finalContent = typeof finalChoice.content === "string" ? cleanUntrustedText(finalChoice.content, 4000) : "";
+      break;
+    }
   }
 
   const reply = actionResults.length

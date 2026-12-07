@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
   createCompletion: vi.fn(),
   getDb: vi.fn(),
   clientOptions: vi.fn(),
+  listTeamTasks: vi.fn(),
+  createTeamTask: vi.fn(),
+  listExternalGoogleCalendarEvents: vi.fn(),
 }));
 
 vi.mock("openai", () => ({
@@ -14,6 +17,8 @@ vi.mock("openai", () => ({
   },
 }));
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
+vi.mock("./teamTaskService", () => ({ listTeamTasks: mocks.listTeamTasks, createTeamTask: mocks.createTeamTask }));
+vi.mock("./googleCalendarService", () => ({ listExternalGoogleCalendarEvents: mocks.listExternalGoogleCalendarEvents }));
 
 import { chatWithTaskAssistant } from "./aiAssistant";
 
@@ -37,8 +42,8 @@ function makeDb(taskRows: Array<Record<string, unknown>> = [], categoryRows: Arr
   return { db: db as never, insertValues, updateWhere };
 }
 
-function completion(content = "Tudo certo.", toolCalls: unknown[] = []) {
-  return { choices: [{ message: { content, tool_calls: toolCalls } }] };
+function completion(content = "Tudo certo.", toolCalls: unknown[] = [], finishReason = "stop") {
+  return { choices: [{ message: { role: "assistant", content, tool_calls: toolCalls }, finish_reason: finishReason }] };
 }
 
 const createToolCall = (args: Record<string, unknown>) => ({
@@ -54,6 +59,9 @@ describe("assistente de tarefas via Gemini", () => {
     const { db } = makeDb();
     mocks.getDb.mockResolvedValue(db);
     mocks.createCompletion.mockResolvedValue(completion());
+    mocks.listTeamTasks.mockResolvedValue([]);
+    mocks.createTeamTask.mockResolvedValue({ id: 91 });
+    mocks.listExternalGoogleCalendarEvents.mockResolvedValue({ events: [] });
   });
 
   afterEach(() => {
@@ -67,8 +75,8 @@ describe("assistente de tarefas via Gemini", () => {
     expect(mocks.clientOptions).toHaveBeenCalledWith(expect.objectContaining({
       baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
       apiKey: "test-only-not-a-real-key",
-      timeout: 20_000,
-      maxRetries: 1,
+      timeout: 45_000,
+      maxRetries: 0,
     }));
     const payload = mocks.createCompletion.mock.calls[0][0];
     expect(payload.model).toBe("gemini-3.8-flash");
@@ -131,16 +139,77 @@ describe("assistente de tarefas via Gemini", () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const result = await chatWithTaskAssistant(17, { message: "Olá" });
     expect(result.reply).toBe("Fallback funcionando.");
-    expect(mocks.createCompletion.mock.calls.map(([payload]) => payload.model)).toEqual(["gemini-3.8-flash", "gemini-2.5-flash"]);
-    expect(warning).toHaveBeenCalledWith("[Gemini] Modelo principal indisponível; tentando o fallback Flash.", expect.objectContaining({ model: "gemini-2.5-flash", status: 404 }));
+    expect(mocks.createCompletion.mock.calls.map(([payload]) => payload.model)).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+    expect(warning).toHaveBeenCalledWith("[Gemini] Modelo principal indisponível; tentando o fallback Flash.", expect.objectContaining({ model: "gemini-3.5-flash-lite", status: 404 }));
   });
 
   it("converte timeout de conexão em erro amigável sem registrar a exceção bruta", async () => {
-    const secretMarker = "sk-test-timeout-never-log";
-    const providerError = Object.assign(new Error(secretMarker), { name: "APIConnectionTimeoutError" });
+    const providerError = new Error("Request timed out.");
     mocks.createCompletion.mockRejectedValueOnce(providerError);
     const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT", message: expect.stringContaining("demorou para responder") });
-    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(secretMarker);
+    expect(mocks.createCompletion).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(diagnostic.mock.calls)).toContain("Request timed out.");
+  });
+
+  it("executa tool_calls mesmo com finish_reason stop e preserva thought_signature no histórico", async () => {
+    const thoughtSignature = "opaque-gemini-thought-signature";
+    const calendarCall = {
+      id: "call-calendar-1",
+      type: "function",
+      extra_content: { google: { thought_signature: thoughtSignature } },
+      function: { name: "list_calendar_events", arguments: "{}" },
+    };
+    mocks.createCompletion.mockResolvedValueOnce(completion("", [calendarCall], "stop"));
+    mocks.createCompletion.mockResolvedValueOnce(completion("Não há eventos futuros."));
+
+    const result = await chatWithTaskAssistant(17, { message: "Quais são meus próximos eventos?" });
+
+    expect(mocks.listExternalGoogleCalendarEvents).toHaveBeenCalledWith(17);
+    expect(result.reply).toBe("Não há eventos futuros.");
+    const secondRequestMessages = mocks.createCompletion.mock.calls[1][0].messages;
+    const assistantToolMessage = secondRequestMessages.find((message: { role: string; tool_calls?: unknown[] }) => message.role === "assistant" && message.tool_calls);
+    expect(assistantToolMessage.tool_calls[0].extra_content.google.thought_signature).toBe(thoughtSignature);
+  });
+
+  it("limita a cinco execuções de ferramentas e solicita uma resposta final sem tools", async () => {
+    for (let index = 0; index < 5; index += 1) {
+      mocks.createCompletion.mockResolvedValueOnce(completion("", [{
+        id: `call-calendar-${index}`,
+        type: "function",
+        function: { name: "list_calendar_events", arguments: "{}" },
+      }], "stop"));
+    }
+    mocks.createCompletion.mockResolvedValueOnce(completion("Resumo final dos eventos."));
+
+    const result = await chatWithTaskAssistant(17, { message: "Quais são meus próximos eventos?" });
+
+    expect(mocks.listExternalGoogleCalendarEvents).toHaveBeenCalledTimes(5);
+    expect(mocks.createCompletion).toHaveBeenCalledTimes(6);
+    const finalRequest = mocks.createCompletion.mock.calls[5][0];
+    expect(finalRequest.tool_choice).toBe("none");
+    expect(finalRequest.tools).toBeUndefined();
+    expect(result.reply).toBe("Resumo final dos eventos.");
+  });
+
+  it.each([400, 500])("registra detalhes sanitizados do provedor para HTTP %s e retorna erro amigável", async status => {
+    const secret = "AIzaSyDUMMYSECRETREDACTIONVALUE123456";
+    const providerError = Object.assign(new Error("Bad Request"), {
+      status,
+      response: { status, data: { error: { code: status, message: "Function call is missing a thought_signature." }, api_key: secret } },
+    });
+    mocks.createCompletion.mockRejectedValueOnce(providerError);
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+      message: "Não consegui falar com o assistente agora. Tente novamente em instantes.",
+    });
+    expect(diagnostic).toHaveBeenCalledWith("[Gemini] Erro na chamada:", expect.objectContaining({
+      status,
+      message: "Function call is missing a thought_signature.",
+      details: expect.stringContaining("Function call is missing a thought_signature."),
+    }));
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(secret);
   });
 });
