@@ -1,0 +1,1 @@
+ALTER TABLE "team_jira_connections" ADD COLUMN "authMethod" varchar(32) DEFAULT 'oauth' NOT NULL;

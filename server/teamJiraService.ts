@@ -83,7 +83,7 @@ function safeSiteUrl(value: unknown): string | null {
 }
 function apiError(status: number): never {
   const code = status === 401 ? "UNAUTHORIZED" : status === 403 ? "FORBIDDEN" : status === 404 ? "NOT_FOUND" : "BAD_GATEWAY";
-  throw new TRPCError({ code, message: status === 401 ? "A sessão Jira expirou. Reconecte a integração." : status === 403 ? "A conta Jira não tem permissão para esta operação." : status === 404 ? "O recurso Jira solicitado não foi encontrado." : "O Jira não conseguiu concluir a solicitação." });
+  throw new TRPCError({ code, message: status === 401 ? "As credenciais Jira são inválidas ou expiraram. Reconecte a integração." : status === 403 ? "A conta Jira não tem permissão para esta operação." : status === 404 ? "O recurso Jira solicitado não foi encontrado." : "O Jira não conseguiu concluir a solicitação." });
 }
 async function jiraJson(response: globalThis.Response): Promise<any> {
   if (!response.ok) apiError(response.status);
@@ -93,10 +93,56 @@ async function connectionFor(userId: number, teamId: number) {
   const db = await database();
   await requireMember(db, userId, teamId);
   const [connection] = await db.select().from(teamJiraConnections).where(eq(teamJiraConnections.teamId, teamId)).limit(1);
-  if (!connection?.cloudId || !connection.accessTokenCiphertext || !connection.refreshTokenCiphertext || !connection.accessTokenExpiresAt) {
+  const apiTokenConnection = connection?.authMethod === "api_token" && Boolean(connection.clientId && connection.clientSecretCiphertext && connection.siteUrl);
+  const oauthConnection = connection?.authMethod !== "api_token" && Boolean(connection?.cloudId && connection.accessTokenCiphertext && connection.refreshTokenCiphertext && connection.accessTokenExpiresAt);
+  if (!apiTokenConnection && !oauthConnection) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Conecte o Jira nas configurações do grupo antes de continuar." });
   }
   return { db, connection };
+}
+
+export async function validateTeamJiraApiToken(siteUrlInput: string, emailInput: string, token: string, fetchImpl: typeof fetch = globalThis.fetch) {
+  const siteUrl = safeSiteUrl(siteUrlInput);
+  const email = emailInput.trim().toLowerCase();
+  if (!siteUrl || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !token.trim()) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Informe uma URL Atlassian, e-mail e API Token válidos." });
+  }
+  let response: globalThis.Response;
+  try {
+    response = await fetchImpl(`${siteUrl}/rest/api/3/myself`, {
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}` },
+    });
+  } catch {
+    throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível contactar o Jira. Verifique a URL do site e tente novamente." });
+  }
+  if (response.status === 401) throw new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou API Token inválido. Confira as credenciais e tente novamente." });
+  if (response.status === 403) throw new TRPCError({ code: "FORBIDDEN", message: "A conta não tem permissão para acessar este site Jira." });
+  if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira não conseguiu validar a conexão." });
+  try {
+    const profile = await response.json() as { accountId?: string; displayName?: string; emailAddress?: string };
+    if (!profile.accountId) throw new Error("missing account id");
+    return { siteUrl, email, displayName: profile.displayName?.slice(0, 255) || null };
+  } catch {
+    throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira retornou uma resposta de conta inválida." });
+  }
+}
+
+export async function connectTeamJiraWithApiToken(userId: number, teamId: number, siteUrl: string, email: string, token: string, io?: FetchIO) {
+  const db = await database();
+  await requireManager(db, userId, teamId);
+  const validated = await validateTeamJiraApiToken(siteUrl, email, token, ioFetch(io));
+  const encryptedToken = encryptTeamJiraSecret(token);
+  const values = {
+    teamId, authMethod: "api_token", clientId: validated.email, clientSecretCiphertext: encryptedToken,
+    accessTokenCiphertext: encryptedToken, refreshTokenCiphertext: null, accessTokenExpiresAt: null,
+    cloudId: null, siteName: validated.displayName || new URL(validated.siteUrl).hostname,
+    siteUrl: validated.siteUrl, scope: null, oauthStateJti: null, connectedById: userId,
+  };
+  await db.insert(teamJiraConnections).values(values).onConflictDoUpdate({ target: teamJiraConnections.teamId, set: {
+    ...values, updatedAt: new Date(),
+  } });
+  return { connected: true, siteName: values.siteName, siteUrl: values.siteUrl, authMethod: "api_token" as const };
 }
 async function refreshAccessToken(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, row: typeof teamJiraConnections.$inferSelect, fetchImpl: typeof fetch) {
   if (!row.refreshTokenCiphertext) throw new TRPCError({ code: "UNAUTHORIZED", message: "A sessão Jira expirou. Reconecte a integração." });
@@ -123,6 +169,15 @@ async function refreshAccessToken(db: NonNullable<Awaited<ReturnType<typeof getD
 }
 async function authorizedJiraRequest(userId: number, teamId: number, path: string, init: RequestInit, fetchImpl: typeof fetch) {
   const { db, connection } = await connectionFor(userId, teamId);
+  if (connection.authMethod === "api_token") {
+    let token: string;
+    try { token = decryptTeamJiraSecret(connection.clientSecretCiphertext); }
+    catch { throw new TRPCError({ code: "UNAUTHORIZED", message: "O API Token Jira não pode ser lido. Reconecte a integração." }); }
+    const url = `${connection.siteUrl!.replace(/\/$/, "")}/rest/api/3/${path.replace(/^\/+/, "")}`;
+    try {
+      return await fetchImpl(url, { ...init, headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? {}), Authorization: `Basic ${Buffer.from(`${connection.clientId}:${token}`).toString("base64")}` } });
+    } catch { throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível contactar o Jira." }); }
+  }
   let refreshRow = connection;
   let accessToken: string;
   try { accessToken = decryptTeamJiraSecret(connection.accessTokenCiphertext!); }
@@ -158,9 +213,9 @@ export async function beginTeamJiraAuthorization(userId: number, teamId: number,
   if (!clientId.trim() || !clientSecret) throw new TRPCError({ code: "BAD_REQUEST", message: "Informe as credenciais OAuth do Jira." });
   const jti = randomUUID();
   const state = await createTeamJiraOAuthState(userId, teamId, jti);
-  const values = { teamId, clientId: clientId.trim(), clientSecretCiphertext: encryptTeamJiraSecret(clientSecret), oauthStateJti: jti, accessTokenCiphertext: null, refreshTokenCiphertext: null, accessTokenExpiresAt: null, cloudId: null, siteName: null, siteUrl: null, scope: null, connectedById: userId };
+  const values = { teamId, authMethod: "oauth", clientId: clientId.trim(), clientSecretCiphertext: encryptTeamJiraSecret(clientSecret), oauthStateJti: jti, accessTokenCiphertext: null, refreshTokenCiphertext: null, accessTokenExpiresAt: null, cloudId: null, siteName: null, siteUrl: null, scope: null, connectedById: userId };
   await db.insert(teamJiraConnections).values(values).onConflictDoUpdate({ target: teamJiraConnections.teamId, set: {
-    clientId: values.clientId, clientSecretCiphertext: values.clientSecretCiphertext, oauthStateJti: values.oauthStateJti,
+    authMethod: "oauth", clientId: values.clientId, clientSecretCiphertext: values.clientSecretCiphertext, oauthStateJti: values.oauthStateJti,
     accessTokenCiphertext: null, refreshTokenCiphertext: null, accessTokenExpiresAt: null, cloudId: null, siteName: null,
     siteUrl: null, scope: null, connectedById: userId, updatedAt: new Date(),
   } });
@@ -170,11 +225,11 @@ export async function beginTeamJiraAuthorization(userId: number, teamId: number,
 export async function getTeamJiraStatus(userId: number, teamId: number) {
   const db = await database();
   await requireMember(db, userId, teamId);
-  const [row] = await db.select({ teamId: teamJiraConnections.teamId, siteName: teamJiraConnections.siteName, siteUrl: teamJiraConnections.siteUrl, cloudId: teamJiraConnections.cloudId, accessTokenCiphertext: teamJiraConnections.accessTokenCiphertext })
+  const [row] = await db.select({ teamId: teamJiraConnections.teamId, authMethod: teamJiraConnections.authMethod, siteName: teamJiraConnections.siteName, siteUrl: teamJiraConnections.siteUrl, cloudId: teamJiraConnections.cloudId, accessTokenCiphertext: teamJiraConnections.accessTokenCiphertext })
     .from(teamJiraConnections).where(eq(teamJiraConnections.teamId, teamId)).limit(1);
   const configured = Boolean(row);
-  const connected = Boolean(row?.cloudId && row.accessTokenCiphertext);
-  return { configured, connected, siteName: connected ? row!.siteName : null, siteUrl: connected ? row!.siteUrl : null };
+  const connected = Boolean(row?.authMethod === "api_token" ? row.siteUrl && row.accessTokenCiphertext : row?.cloudId && row.accessTokenCiphertext);
+  return { configured, connected, authMethod: connected ? row!.authMethod : null, siteName: connected ? row!.siteName : null, siteUrl: connected ? row!.siteUrl : null };
 }
 
 export async function listTeamJiraIssues(userId: number, teamId: number, jql?: string, io?: FetchIO) {

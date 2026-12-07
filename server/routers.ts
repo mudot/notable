@@ -22,7 +22,7 @@ import { confirmTeamAttachment, createTeamAttachmentUpload, deleteTeamAttachment
 import { installTeamExtension, listTeamExtensions, uninstallTeamExtension } from "./teamExtensionService";
 import { getTeamTimerState, pauseTeamTimer, startTeamTimer } from "./teamTimeTrackingService";
 import { configureTeamUrgentWebhook, teamUrgentWebhookConfigured } from "./teamWebhookService";
-import { beginTeamJiraAuthorization, createJiraIssueFromTeamTask, disconnectTeamJira, getTeamJiraStatus, importTeamJiraIssue, listTeamJiraIssues } from "./teamJiraService";
+import { beginTeamJiraAuthorization, connectTeamJiraWithApiToken, createJiraIssueFromTeamTask, disconnectTeamJira, getTeamJiraStatus, importTeamJiraIssue, listTeamJiraIssues } from "./teamJiraService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -170,6 +170,7 @@ export const appRouter = router({
     jira: router({
       status: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => getTeamJiraStatus(ctx.user.id, input.teamId)),
       connect: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), clientId: z.string().trim().min(1).max(255), clientSecret: z.string().min(1).max(2048) })).mutation(({ ctx, input }) => beginTeamJiraAuthorization(ctx.user.id, input.teamId, input.clientId, input.clientSecret)),
+      connectWithApiToken: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), siteUrl: z.string().trim().url().max(512), email: z.string().trim().email().max(320), apiToken: z.string().min(1).max(4096) })).mutation(({ ctx, input }) => connectTeamJiraWithApiToken(ctx.user.id, input.teamId, input.siteUrl, input.email, input.apiToken)),
       disconnect: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).mutation(({ ctx, input }) => disconnectTeamJira(ctx.user.id, input.teamId)),
       issues: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), jql: z.string().max(500).optional() })).query(({ ctx, input }) => listTeamJiraIssues(ctx.user.id, input.teamId, input.jql)),
       importIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), issueKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => importTeamJiraIssue(ctx.user.id, input.teamId, input.issueKey)),

@@ -85,6 +85,7 @@ export const teamExtensions = pgTable("team_extensions", {
 
 export const teamJiraConnections = pgTable("team_jira_connections", {
   teamId: integer("teamId").primaryKey().references(() => teams.id, { onDelete: "cascade" }),
+  authMethod: varchar("authMethod", { length: 32 }).default("oauth").notNull(),
   clientId: varchar("clientId", { length: 255 }).notNull(),
   clientSecretCiphertext: text("clientSecretCiphertext").notNull(),
   accessTokenCiphertext: text("accessTokenCiphertext"),

@@ -64,6 +64,13 @@
       "when": 1796669663574,
       "tag": "0008_team_jira_integration",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796681489059,
+      "tag": "0009_team_jira_api_token",
+      "breakpoints": true
     }
   ]
 }
