@@ -229,9 +229,15 @@ async function authorizedJiraRequest(userId: number, teamId: number, path: strin
       if (!connection.cloudId) {
         await db.update(teamJiraConnections).set({ cloudId }).where(and(eq(teamJiraConnections.teamId, teamId), eq(teamJiraConnections.authMethod, "api_token"))).catch(() => undefined);
       }
+      const requestUrl = `${API_BASE}/${encodeURIComponent(cloudId)}${jiraPath}`;
       try {
-        return await fetchImpl(`${API_BASE}/${encodeURIComponent(cloudId)}${jiraPath}`, { ...init, headers: requestHeaders(`Bearer ${token}`) });
-      } catch { throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível contactar o Jira." }); }
+        const response = await fetchImpl(requestUrl, { ...init, headers: requestHeaders(`Bearer ${token}`) });
+        if (!response.ok) console.warn("[Jira API] Scoped request failed", { url: requestUrl, status: response.status });
+        return response;
+      } catch (error) {
+        console.error("[Jira API] Scoped request could not reach gateway", { url: requestUrl, message: error instanceof Error ? error.message : "Unknown network error" });
+        throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível contactar o Jira." });
+      }
     }
 
     const basicAuth = `Basic ${Buffer.from(`${connection.clientId}:${token}`).toString("base64")}`;
