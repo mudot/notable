@@ -143,6 +143,19 @@ describe("assistente de tarefas via Gemini", () => {
     expect(warning).toHaveBeenCalledWith("[Gemini] Modelo principal indisponível; tentando o fallback Flash.", expect.objectContaining({ model: "gemini-3.5-flash-lite", status: 404 }));
   });
 
+  it.each([
+    ["HTTP 503", Object.assign(new Error("This model is currently experiencing high demand"), { status: 503 })],
+    ["UNAVAILABLE", Object.assign(new Error("Service temporarily unavailable"), { response: { status: 500, data: { error: { status: "UNAVAILABLE", message: "Service temporarily unavailable" } } } })],
+  ])("usa o modelo Flash alternativo quando o principal devolve %s", async (_label, providerError) => {
+    mocks.createCompletion.mockRejectedValueOnce(providerError);
+    mocks.createCompletion.mockResolvedValueOnce(completion("Resposta do modelo alternativo."));
+
+    const result = await chatWithTaskAssistant(17, { message: "Olá" });
+
+    expect(result.reply).toBe("Resposta do modelo alternativo.");
+    expect(mocks.createCompletion.mock.calls.map(([payload]) => payload.model)).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+  });
+
   it("converte timeout de conexão em erro amigável sem registrar a exceção bruta", async () => {
     const providerError = new Error("Request timed out.");
     mocks.createCompletion.mockRejectedValueOnce(providerError);

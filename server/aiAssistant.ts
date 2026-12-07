@@ -117,6 +117,18 @@ function isGeminiModelUnavailable(error: unknown) {
   return /model|modelo|not found|unavailable|not supported|unsupported|não encontrad|indisponível|não suportad/i.test(diagnostic.message);
 }
 
+function isGeminiTemporarilyUnavailable(error: unknown) {
+  const value = error && typeof error === "object" ? error as {
+    code?: unknown;
+    error?: { status?: unknown; code?: unknown };
+    response?: { data?: { error?: { status?: unknown; code?: unknown } } };
+  } : {};
+  const providerError = value.response?.data?.error ?? value.error;
+  const code = String(providerError?.status ?? providerError?.code ?? value.code ?? "").toUpperCase();
+  const message = geminiDiagnostic(error).message;
+  return geminiDiagnostic(error).status === 503 || code === "UNAVAILABLE" || /currently experiencing high demand|temporarily unavailable|service unavailable/i.test(message);
+}
+
 function logGeminiFailure(error: unknown) {
   const failure = classifyGeminiError(error);
   console.error("[Gemini] Erro na chamada:", { kind: failure.kind, ...geminiDiagnostic(error) });
@@ -137,18 +149,27 @@ async function createCompletion(client: OpenAI, messages: ChatCompletionMessageP
     console.info("[Gemini] Resposta recebida.", { model: GEMINI_MODEL, durationMs: Date.now() - startedAt });
     return result;
   } catch (error) {
-    if (isGeminiModelUnavailable(error)) {
+    if (isGeminiModelUnavailable(error) || isGeminiTemporarilyUnavailable(error)) {
       console.warn("[Gemini] Modelo principal indisponível; tentando o fallback Flash.", { model: GEMINI_FALLBACK_MODEL, ...geminiDiagnostic(error) });
       const fallbackStartedAt = Date.now();
       console.info("[Gemini] Iniciando requisição com o modelo fallback.", { model: GEMINI_FALLBACK_MODEL, toolsEnabled: allowTools });
-      try {
-        const result = await request(GEMINI_FALLBACK_MODEL);
-        console.info("[Gemini] Resposta do fallback recebida.", { model: GEMINI_FALLBACK_MODEL, durationMs: Date.now() - fallbackStartedAt });
-        return result;
-      } catch (fallbackError) {
-        const failure = logGeminiFailure(fallbackError);
-        throw new TRPCError({ code: failure.code, message: failure.message });
+      let fallbackError: unknown;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt > 0) {
+          if (!fallbackError || !isGeminiTemporarilyUnavailable(fallbackError)) break;
+          console.warn("[Gemini] O modelo fallback continua indisponível; nova tentativa em 1 segundo.", { model: GEMINI_FALLBACK_MODEL, ...geminiDiagnostic(fallbackError) });
+          await new Promise(resolve => setTimeout(resolve, 1_000));
+        }
+        try {
+          const result = await request(GEMINI_FALLBACK_MODEL);
+          console.info("[Gemini] Resposta do fallback recebida.", { model: GEMINI_FALLBACK_MODEL, durationMs: Date.now() - fallbackStartedAt });
+          return result;
+        } catch (error) {
+          fallbackError = error;
+        }
       }
+      const failure = logGeminiFailure(fallbackError ?? error);
+      throw new TRPCError({ code: failure.code, message: failure.message });
     }
     const failure = logGeminiFailure(error);
     throw new TRPCError({ code: failure.code, message: failure.message });
