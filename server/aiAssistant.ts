@@ -67,12 +67,39 @@ function classifyDeepSeekError(error: unknown): DeepSeekFailure {
   return { kind: "upstream", status, code: "BAD_GATEWAY", message: "Não consegui falar com o assistente agora. Tente novamente em instantes." };
 }
 
+function deepSeekDiagnostic(error: unknown) {
+  const value = error && typeof error === "object" ? error as {
+    status?: unknown;
+    message?: unknown;
+    code?: unknown;
+    error?: unknown;
+    response?: { status?: unknown; data?: unknown };
+  } : {};
+  const body = value.error && typeof value.error === "object" ? value.error as { message?: unknown; code?: unknown } : {};
+  const responseData = value.response?.data && typeof value.response.data === "object"
+    ? value.response.data as { error?: { message?: unknown; code?: unknown } }
+    : {};
+  const responseError = responseData.error;
+  const rawMessage = responseError?.message ?? body.message ?? value.message;
+  const rawCode = responseError?.code ?? body.code ?? value.code;
+  const redact = (input: unknown, maxLength: number) => String(input ?? "").replace(/\b(?:sk|dp|rk)-[A-Za-z0-9_-]{8,}\b/gi, "[REDACTED]")
+    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
+    .replace(/(api[-_ ]?key\s*[:=]\s*)[^\s,;]+/gi, "$1[REDACTED]")
+    .replace(/[\u0000-\u001F\u007F]/g, " ").slice(0, maxLength);
+  const status = typeof value.response?.status === "number" ? value.response.status : typeof value.status === "number" ? value.status : undefined;
+  return {
+    status,
+    code: rawCode === undefined ? undefined : redact(rawCode, 100),
+    message: redact(rawMessage, 800) || "Sem mensagem do provedor.",
+  };
+}
+
 async function createCompletion(client: OpenAI, messages: ChatCompletionMessageParam[]) {
   try {
     return await client.chat.completions.create({ model: DEEPSEEK_MODEL, messages, tools: toolDefinitions, tool_choice: "auto", max_tokens: 700 });
   } catch (error) {
     const failure = classifyDeepSeekError(error);
-    console.warn("[Assistente IA] Falha na API DeepSeek", { kind: failure.kind, status: failure.status });
+    console.error("[DeepSeek] Erro na chamada:", { kind: failure.kind, ...deepSeekDiagnostic(error) });
     throw new TRPCError({ code: failure.code, message: failure.message });
   }
 }

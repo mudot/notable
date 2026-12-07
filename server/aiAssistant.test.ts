@@ -116,18 +116,19 @@ describe("assistente de tarefas via DeepSeek", () => {
     const secretMarker = "sk-test-never-log-this";
     const providerError = Object.assign(new Error(`raw provider detail ${secretMarker}`), { status });
     mocks.createCompletion.mockRejectedValueOnce(providerError);
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({ code, message: expect.stringContaining(messagePart) });
-    expect(JSON.stringify(warning.mock.calls)).not.toContain(secretMarker);
-    expect(JSON.stringify(warning.mock.calls)).not.toContain("test-only-not-a-real-key");
+    expect(diagnostic).toHaveBeenCalledWith("[DeepSeek] Erro na chamada:", expect.objectContaining({ status, message: expect.stringContaining("raw provider detail [REDACTED]") }));
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(secretMarker);
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("test-only-not-a-real-key");
   });
 
   it("converte timeout de conexão em erro amigável sem registrar a exceção bruta", async () => {
     const secretMarker = "sk-test-timeout-never-log";
     const providerError = Object.assign(new Error(secretMarker), { name: "APIConnectionTimeoutError" });
     mocks.createCompletion.mockRejectedValueOnce(providerError);
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT", message: expect.stringContaining("demorou para responder") });
-    expect(JSON.stringify(warning.mock.calls)).not.toContain(secretMarker);
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(secretMarker);
   });
 });
