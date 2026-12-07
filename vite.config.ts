@@ -185,19 +185,6 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (!id.includes("node_modules")) return;
-          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "vendor-react";
-          if (/[\\/]node_modules[\\/](@trpc|@tanstack)[\\/]/.test(id)) return "vendor-data";
-          if (id.includes("/node_modules/@radix-ui/")) return "vendor-radix";
-          if (id.includes("/node_modules/recharts/") || id.includes("/node_modules/d3-")) return "vendor-charts";
-          if (id.includes("/node_modules/@supabase/")) return "vendor-supabase";
-          if (id.includes("/node_modules/date-fns/")) return "vendor-dates";
-        },
-      },
-    },
   },
   server: {
     host: true,
