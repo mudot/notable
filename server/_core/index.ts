@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import { createServer } from "http";
+import { Agent, setGlobalDispatcher } from "undici";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerGoogleCalendarOAuthRoutes } from "../googleCalendarOAuth";
 import { registerGoogleCalendarWebhookRoute } from "../googleCalendarWebhook";
@@ -9,6 +10,12 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { registerScannerUploadRoute } from "../scanUploadRoute";
+
+setGlobalDispatcher(new Agent({
+  headersTimeout: 120_000,
+  bodyTimeout: 120_000,
+  keepAliveTimeout: 60_000,
+}));
 
 async function startServer() {
   const app = express();

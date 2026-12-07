@@ -223,6 +223,9 @@ importers:
       tesseract.js:
         specifier: 7.0.0
         version: 7.0.0
+      undici:
+        specifier: ^7.30.5
+        version: 7.30.5
       vaul:
         specifier: ^1.1.2
         version: 1.1.2(@types/react-dom@19.2.1(@types/react@19.2.1))(@types/react@19.2.1)(react-dom@19.2.1(react@19.2.1))(react@19.2.1)

@@ -75,7 +75,7 @@ describe("assistente de tarefas via Gemini", () => {
     expect(mocks.clientOptions).toHaveBeenCalledWith(expect.objectContaining({
       baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
       apiKey: "test-only-not-a-real-key",
-      timeout: 45_000,
+      timeout: 120_000,
       maxRetries: 0,
     }));
     const payload = mocks.createCompletion.mock.calls[0][0];
@@ -150,6 +150,22 @@ describe("assistente de tarefas via Gemini", () => {
     await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT", message: expect.stringContaining("demorou para responder") });
     expect(mocks.createCompletion).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(diagnostic.mock.calls)).toContain("Request timed out.");
+  });
+
+  it("regista código e mensagem de falha de rede sem expor a chave", async () => {
+    const providerError = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+    });
+    mocks.createCompletion.mockRejectedValueOnce(providerError);
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+    expect(diagnostic).toHaveBeenCalledWith("[Gemini] Erro na chamada:", expect.objectContaining({
+      status: undefined,
+      code: "ECONNRESET",
+      message: "fetch failed",
+      details: expect.stringContaining("socket hang up"),
+    }));
   });
 
   it("executa tool_calls mesmo com finish_reason stop e preserva thought_signature no histórico", async () => {

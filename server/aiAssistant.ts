@@ -12,7 +12,7 @@ import { listExternalGoogleCalendarEvents } from "./googleCalendarService";
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
 const GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
-const GEMINI_TIMEOUT_MS = 45_000;
+const GEMINI_TIMEOUT_MS = 120_000;
 const MAX_TOOL_CALLS_PER_MESSAGE = 5;
 const MAX_TOOL_ROUNDS = 5;
 
@@ -74,6 +74,7 @@ function geminiDiagnostic(error: unknown) {
     code?: unknown;
     error?: unknown;
     response?: { status?: unknown; data?: unknown };
+    cause?: { code?: unknown; message?: unknown };
   } : {};
   const body = value.error && typeof value.error === "object" ? value.error as { message?: unknown; code?: unknown } : {};
   const responseData = value.response?.data && typeof value.response.data === "object"
@@ -81,7 +82,7 @@ function geminiDiagnostic(error: unknown) {
     : {};
   const responseError = responseData.error;
   const rawMessage = responseError?.message ?? body.message ?? value.message;
-  const rawCode = responseError?.code ?? body.code ?? value.code;
+  const rawCode = responseError?.code ?? body.code ?? value.code ?? value.cause?.code;
   const configuredApiKey = process.env.GEMINI_API_KEY?.trim();
   const redact = (input: unknown, maxLength: number) => {
     let text = String(input ?? "").replace(/\b(?:sk|dp|rk)-[A-Za-z0-9_-]{8,}\b/gi, "[REDACTED]")
@@ -92,7 +93,7 @@ function geminiDiagnostic(error: unknown) {
     if (configuredApiKey) text = text.replaceAll(configuredApiKey, "[REDACTED]");
     return text.slice(0, maxLength);
   };
-  const rawDetails = value.response?.data ?? value.error;
+  const rawDetails = value.response?.data ?? value.error ?? (value.cause ? { code: value.cause.code, message: value.cause.message } : undefined);
   let details: string | undefined;
   if (rawDetails !== undefined) {
     try {
