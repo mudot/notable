@@ -19,6 +19,7 @@ const REQUIRED_SCOPES = ["read:jira-work", "write:jira-work", "offline_access"] 
 const ISSUER = "notable-team-jira";
 const AUDIENCE = "team-jira-callback";
 type FetchIO = { fetchImpl?: typeof fetch };
+type JiraApiTokenType = "classic" | "scoped";
 type JiraIssue = { id?: string; key?: string; self?: string; fields?: { summary?: string; description?: unknown; status?: { name?: string }; issuetype?: { name?: string }; project?: { key?: string } } };
 type JiraTokenResponse = { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string };
 const ioFetch = (io?: FetchIO) => io?.fetchImpl ?? globalThis.fetch;
@@ -106,7 +107,7 @@ async function connectionFor(userId: number, teamId: number) {
   const db = await database();
   await requireMember(db, userId, teamId);
   const [connection] = await db.select().from(teamJiraConnections).where(eq(teamJiraConnections.teamId, teamId)).limit(1);
-  const apiTokenConnection = connection?.authMethod === "api_token" && Boolean(connection.clientId && connection.clientSecretCiphertext && connection.siteUrl);
+  const apiTokenConnection = connection?.authMethod === "api_token" && Boolean(connection.clientSecretCiphertext && connection.siteUrl);
   const oauthConnection = connection?.authMethod !== "api_token" && Boolean(connection?.cloudId && connection.accessTokenCiphertext && connection.refreshTokenCiphertext && connection.accessTokenExpiresAt);
   if (!apiTokenConnection && !oauthConnection) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Conecte o Jira nas configurações do grupo antes de continuar." });
@@ -114,42 +115,68 @@ async function connectionFor(userId: number, teamId: number) {
   return { db, connection };
 }
 
-export async function validateTeamJiraApiToken(siteUrlInput: string, emailInput: string, token: string, fetchImpl: typeof fetch = globalThis.fetch) {
+async function getCloudId(siteUrl: string, fetchImpl: typeof fetch): Promise<string | null> {
+  try {
+    const response = await fetchImpl(`${siteUrl.replace(/\/$/, "")}/_edge/tenant_info`, { method: "GET", headers: { Accept: "application/json", "User-Agent": JIRA_USER_AGENT } });
+    if (!response.ok) return null;
+    const tenantInfo = await response.json() as { cloudId?: unknown };
+    return typeof tenantInfo.cloudId === "string" && /^[A-Za-z0-9-]{1,255}$/.test(tenantInfo.cloudId) ? tenantInfo.cloudId : null;
+  } catch { return null; }
+}
+
+export async function validateTeamJiraApiToken(siteUrlInput: string, emailInput: string, token: string, apiTokenType: JiraApiTokenType = "classic", fetchImpl: typeof fetch = globalThis.fetch) {
+  if (token.trim().toUpperCase().startsWith("ATATT")) apiTokenType = "scoped";
   const siteUrl = safeSiteUrl(siteUrlInput);
   const email = emailInput.trim().toLowerCase();
-  if (!siteUrl || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !token.trim()) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "Informe uma URL Atlassian, e-mail e API Token válidos." });
+  if (!siteUrl || !token.trim() || (apiTokenType === "classic" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: apiTokenType === "scoped" ? "Informe uma URL Atlassian e um API Token com escopo válidos." : "Informe uma URL Atlassian, e-mail e API Token válidos." });
   }
+  let cloudId: string | null = null;
+  const auth = apiTokenType === "scoped" ? `Bearer ${token.trim()}` : `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`;
   let response: globalThis.Response;
   try {
-    response = await fetchImpl(`${siteUrl}/rest/api/3/myself`, {
-      method: "GET",
-      headers: { Accept: "application/json", "User-Agent": JIRA_USER_AGENT, Authorization: `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}` },
-    });
-  } catch {
+    if (apiTokenType === "scoped") {
+      cloudId = await getCloudId(siteUrl, fetchImpl);
+      if (!cloudId) throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível obter o identificador cloudId do site Jira." });
+      response = await fetchImpl(`${API_BASE}/${encodeURIComponent(cloudId)}/rest/api/3/myself`, { method: "GET", headers: { Accept: "application/json", "User-Agent": JIRA_USER_AGENT, Authorization: auth } });
+    } else {
+      response = await fetchImpl(`${siteUrl}/rest/api/3/myself`, { method: "GET", headers: { Accept: "application/json", "User-Agent": JIRA_USER_AGENT, Authorization: auth } });
+      if (response.status === 401 || response.status === 403) {
+        cloudId = await getCloudId(siteUrl, fetchImpl);
+        if (cloudId) {
+          const gatewayResponse = await fetchImpl(`${API_BASE}/${encodeURIComponent(cloudId)}/rest/api/3/myself`, { method: "GET", headers: { Accept: "application/json", "User-Agent": JIRA_USER_AGENT, Authorization: auth } });
+          if (gatewayResponse.ok) response = gatewayResponse;
+        }
+      }
+    }
+  } catch (error) {
+    if (error instanceof TRPCError) throw error;
     throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível contactar o Jira. Verifique a URL do site e tente novamente." });
   }
-  if (response.status === 401) throw new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou API Token inválido. Confira as credenciais e tente novamente." });
-  if (response.status === 403) throw new TRPCError({ code: "FORBIDDEN", message: "A conta não tem permissão para acessar este site Jira." });
-  if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira não conseguiu validar a conexão." });
+  if (!response.ok) {
+    if (response.status === 401 && apiTokenType === "classic") throw new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou API Token inválido. Confira as credenciais e tente novamente." });
+    await jiraJson(response, "A conta não tem permissão para acessar este site Jira.");
+  }
   try {
     const profile = await response.json() as { accountId?: string; displayName?: string; emailAddress?: string };
     if (!profile.accountId) throw new Error("missing account id");
-    return { siteUrl, email, displayName: profile.displayName?.slice(0, 255) || null };
+    return { siteUrl, email: apiTokenType === "classic" ? email : "", cloudId, displayName: profile.displayName?.slice(0, 255) || null };
   } catch {
     throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira retornou uma resposta de conta inválida." });
   }
 }
 
-export async function connectTeamJiraWithApiToken(userId: number, teamId: number, siteUrl: string, email: string, token: string, io?: FetchIO) {
+export async function connectTeamJiraWithApiToken(userId: number, teamId: number, siteUrl: string, email: string, token: string, apiTokenType: JiraApiTokenType = "classic", io?: FetchIO) {
   const db = await database();
   await requireManager(db, userId, teamId);
-  const validated = await validateTeamJiraApiToken(siteUrl, email, token, ioFetch(io));
+  token = token.trim();
+  if (token.trim().toUpperCase().startsWith("ATATT")) apiTokenType = "scoped";
+  const validated = await validateTeamJiraApiToken(siteUrl, email, token, apiTokenType, ioFetch(io));
   const encryptedToken = encryptTeamJiraSecret(token);
   const values = {
-    teamId, authMethod: "api_token", clientId: validated.email, clientSecretCiphertext: encryptedToken,
+    teamId, authMethod: "api_token", apiTokenType, clientId: validated.email, clientSecretCiphertext: encryptedToken,
     accessTokenCiphertext: encryptedToken, refreshTokenCiphertext: null, accessTokenExpiresAt: null,
-    cloudId: null, siteName: validated.displayName || new URL(validated.siteUrl).hostname,
+    cloudId: validated.cloudId, siteName: validated.displayName || new URL(validated.siteUrl).hostname,
     siteUrl: validated.siteUrl, scope: null, oauthStateJti: null, connectedById: userId,
   };
   await db.insert(teamJiraConnections).values(values).onConflictDoUpdate({ target: teamJiraConnections.teamId, set: {
@@ -186,30 +213,35 @@ async function authorizedJiraRequest(userId: number, teamId: number, path: strin
     let token: string;
     try { token = decryptTeamJiraSecret(connection.clientSecretCiphertext); }
     catch { throw new TRPCError({ code: "UNAUTHORIZED", message: "O API Token Jira não pode ser lido. Reconecte a integração." }); }
-    const url = `${connection.siteUrl!.replace(/\/$/, "")}/rest/api/3/${path.replace(/^\/+/, "")}`;
+    const siteUrl = connection.siteUrl!.replace(/\/$/, "");
+    const apiTokenType = connection.apiTokenType === "scoped" || (!connection.apiTokenType && token.startsWith("ATATT")) ? "scoped" : "classic";
+    const requestHeaders = (authorization: string) => ({ Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? {}), "User-Agent": JIRA_USER_AGENT, Authorization: authorization });
+    const jiraPath = `/rest/api/3/${path.replace(/^\/+/, "")}`;
+    let cloudId = connection.cloudId;
+    if (apiTokenType === "scoped") {
+      if (!cloudId) cloudId = await getCloudId(siteUrl, fetchImpl);
+      if (!cloudId) throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível obter o identificador cloudId do site Jira." });
+      if (!connection.cloudId) {
+        await db.update(teamJiraConnections).set({ cloudId }).where(and(eq(teamJiraConnections.teamId, teamId), eq(teamJiraConnections.authMethod, "api_token"))).catch(() => undefined);
+      }
+      try {
+        return await fetchImpl(`${API_BASE}/${encodeURIComponent(cloudId)}${jiraPath}`, { ...init, headers: requestHeaders(`Bearer ${token}`) });
+      } catch { throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível contactar o Jira." }); }
+    }
+
     const basicAuth = `Basic ${Buffer.from(`${connection.clientId}:${token}`).toString("base64")}`;
-    const requestHeaders = { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? {}), "User-Agent": JIRA_USER_AGENT, Authorization: basicAuth };
     let response: globalThis.Response;
     try {
-      response = await fetchImpl(url, { ...init, headers: requestHeaders });
+      response = await fetchImpl(`${siteUrl}${jiraPath}`, { ...init, headers: requestHeaders(basicAuth) });
     } catch { throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível contactar o Jira." }); }
     if (response.status !== 401 && response.status !== 403) return response;
 
-    let cloudId = connection.cloudId;
-    if (!cloudId) {
-      try {
-        const tenantResponse = await fetchImpl(`${connection.siteUrl!.replace(/\/$/, "")}/_edge/tenant_info`, { method: "GET", headers: { Accept: "application/json", "User-Agent": JIRA_USER_AGENT } });
-        if (tenantResponse.ok) {
-          const tenantInfo = await tenantResponse.json() as { cloudId?: unknown };
-          if (typeof tenantInfo.cloudId === "string" && /^[A-Za-z0-9-]{1,255}$/.test(tenantInfo.cloudId)) cloudId = tenantInfo.cloudId;
-        }
-      } catch { /* Keep the direct Jira response if Cloud ID lookup is unavailable. */ }
-    }
+    if (!cloudId) cloudId = await getCloudId(siteUrl, fetchImpl);
     if (!cloudId) return response;
 
     let gatewayResponse: globalThis.Response;
     try {
-      gatewayResponse = await fetchImpl(`${API_BASE}/${encodeURIComponent(cloudId)}/rest/api/3/${path.replace(/^\/+/, "")}`, { ...init, headers: requestHeaders });
+      gatewayResponse = await fetchImpl(`${API_BASE}/${encodeURIComponent(cloudId)}${jiraPath}`, { ...init, headers: requestHeaders(basicAuth) });
     } catch { return response; }
     if (gatewayResponse.ok && !connection.cloudId) {
       await db.update(teamJiraConnections).set({ cloudId }).where(and(eq(teamJiraConnections.teamId, teamId), eq(teamJiraConnections.authMethod, "api_token"))).catch(() => undefined);

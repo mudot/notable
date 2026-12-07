@@ -135,4 +135,44 @@ describe("Jira API Token connection (PGlite + mocked Atlassian)", () => {
     expect(String(mockFetch.mock.calls[1]![0])).toContain("/rest/api/3/project");
     expect(String(mockFetch.mock.calls[3]![0])).toContain("api.atlassian.com/ex/jira/cloud-no-project/rest/api/3/project");
   });
+
+  it("connects and lists issues with a scoped token using Bearer on the gateway without an email", async () => {
+    const [person] = await db.insert(users).values({ openId: `jira-scoped-${process.pid}`, name: "Scoped Owner", email: `scoped-${process.pid}@example.test` }).returning({ id: users.id, openId: users.openId, email: users.email, name: users.name });
+    actors.push(person);
+    const group = await caller(person).team.create({ name: "Jira Scoped Token" });
+    const token = "ATATT-scoped-secret-token";
+    const replies = [
+      new Response(JSON.stringify({ cloudId: "scoped-cloud-456" }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify({ accountId: "acct-scoped", displayName: "Scoped Owner" }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify({ issues: [{ id: "88", key: "SCP-88", fields: { summary: "Scoped issue" } }] }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    ];
+    const mockFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => replies.shift() ?? new Response("unexpected request", { status: 500 }));
+    vi.stubGlobal("fetch", mockFetch);
+
+    await caller(person).team.jira.connectWithApiToken({ teamId: group.id, siteUrl: "https://scoped-test.atlassian.net", email: "", apiToken: token });
+    const result = await caller(person).team.jira.issues({ teamId: group.id });
+
+    expect(result.issues).toMatchObject([{ key: "SCP-88", summary: "Scoped issue" }]);
+    expect(mockFetch.mock.calls.map(call => String(call[0]))).toEqual([
+      "https://scoped-test.atlassian.net/_edge/tenant_info",
+      "https://api.atlassian.com/ex/jira/scoped-cloud-456/rest/api/3/myself",
+      "https://api.atlassian.com/ex/jira/scoped-cloud-456/rest/api/3/project",
+      expect.stringContaining("https://api.atlassian.com/ex/jira/scoped-cloud-456/rest/api/3/search/jql?"),
+    ]);
+    for (const [index, call] of mockFetch.mock.calls.entries()) {
+      const headers = (call[1] as RequestInit).headers as Record<string, string>;
+      expect(headers["User-Agent"]).toBe("NotableTasks/1.0");
+      if (index === 0) expect(headers).not.toHaveProperty("Authorization");
+      else {
+        expect(headers.Authorization).toBe(`Bearer ${token}`);
+        expect(headers.Authorization).not.toContain("Basic");
+        expect(headers.Authorization).not.toContain(person.email!);
+      }
+      expect(String(call[0])).not.toContain("scoped-test.atlassian.net/rest/api");
+    }
+    const [saved] = await db.select().from(teamJiraConnections).where((await import("drizzle-orm")).eq(teamJiraConnections.teamId, group.id));
+    expect(saved).toMatchObject({ authMethod: "api_token", apiTokenType: "scoped", clientId: "", cloudId: "scoped-cloud-456" });
+    expect(saved.clientSecretCiphertext).not.toContain(token);
+  });
 });

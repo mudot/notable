@@ -1,0 +1,1 @@
+ALTER TABLE "team_jira_connections" ADD COLUMN "apiTokenType" varchar(16);
