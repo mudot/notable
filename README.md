@@ -75,9 +75,9 @@ A migration aditiva `drizzle/postgres/0002_google_calendar_bidirectional.sql` am
 
 A exportação `.ics` das tarefas com data e hora é um fallback local e **não exige OAuth**. A duração padrão exportada é de 30 minutos.
 
-## Assistente de IA — DeepSeek
+## Assistente de IA — Google Gemini
 
-Configure `DEEPSEEK_API_KEY` somente no ambiente do servidor. O assistente usa o modelo `deepseek-flash` pela API compatível com OpenAI em `https://api.deepseek.com`; `.env.example` contém apenas um placeholder. A chave não deve ser exposta ao cliente nem versionada.
+Configure `GEMINI_API_KEY` somente no ambiente do servidor (por exemplo, nos Secrets do Render). O assistente usa o modelo `gemini-3.8-flash` com Function Calling pelo endpoint compatível com OpenAI `https://generativelanguage.googleapis.com/v1beta/openai/`; se o provedor indicar que o modelo principal não está disponível, o backend tenta `gemini-2.5-flash`. A documentação do [Gemini API OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) confirma o endpoint e a compatibilidade com tools. O [modelo Gemini 3.8 Flash](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) aparece no nível gratuito, sujeito aos limites de uso, disponibilidade regional e termos do Google AI Studio. `.env.example` contém somente um placeholder. Nunca exponha a chave ao cliente nem a versione.
 
 O assistente não usa mais `MANUS_API_KEY` como provedor de IA. Essa variável ainda pode ser necessária para outros serviços de plataforma Manus, então não a remova da configuração desses serviços.
 

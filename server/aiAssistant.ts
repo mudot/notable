@@ -9,9 +9,10 @@ import { getDb } from "./db";
 import { createTeamTask, listTeamTasks } from "./teamTaskService";
 import { listExternalGoogleCalendarEvents } from "./googleCalendarService";
 
-const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
-const DEEPSEEK_MODEL = "deepseek-flash";
-const DEEPSEEK_TIMEOUT_MS = 20_000;
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
+const GEMINI_MODEL = "gemini-3.8-flash";
+const GEMINI_FALLBACK_MODEL = "gemini-2.5-flash";
+const GEMINI_TIMEOUT_MS = 20_000;
 const MAX_TOOL_CALLS_PER_ROUND = 3;
 const MAX_TOOL_ROUNDS = 2;
 
@@ -43,31 +44,30 @@ const groupTasksArgs = z.object({ teamId: z.number().int().positive() });
 const createGroupTaskArgs = z.object({ teamId: z.number().int().positive(), title: z.string().trim().min(1).max(240).transform(value => cleanUntrustedText(value, 240)), description: z.string().max(10000).nullable().transform(value => value === null ? null : cleanUntrustedText(value, 10000)), dueDate: z.string().datetime({ offset: true }).nullable(), priority: z.enum(["low", "medium", "high", "urgent"]), assigneeId: z.number().int().positive().nullable() });
 const priorityLabel = { low: "baixa", medium: "média", high: "alta", urgent: "urgente" } as const;
 
-function createDeepSeekClient() {
-  const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+function createGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O assistente de IA não está configurado neste ambiente." });
-  return new OpenAI({ baseURL: DEEPSEEK_BASE_URL, apiKey, timeout: DEEPSEEK_TIMEOUT_MS, maxRetries: 1 });
+  return new OpenAI({ baseURL: GEMINI_BASE_URL, apiKey, timeout: GEMINI_TIMEOUT_MS, maxRetries: 1 });
 }
 
-type DeepSeekFailure = {
-  kind: "invalid_key" | "rate_limit" | "insufficient_balance" | "timeout" | "upstream";
+type GeminiFailure = {
+  kind: "invalid_key" | "rate_limit" | "timeout" | "upstream";
   status?: number;
-  code: "PRECONDITION_FAILED" | "TOO_MANY_REQUESTS" | "SERVICE_UNAVAILABLE" | "GATEWAY_TIMEOUT" | "BAD_GATEWAY";
+  code: "PRECONDITION_FAILED" | "TOO_MANY_REQUESTS" | "GATEWAY_TIMEOUT" | "BAD_GATEWAY";
   message: string;
 };
-function classifyDeepSeekError(error: unknown): DeepSeekFailure {
+function classifyGeminiError(error: unknown): GeminiFailure {
   const value = error && typeof error === "object" ? error as { status?: unknown; name?: unknown; cause?: unknown } : {};
   const status = typeof value.status === "number" ? value.status : undefined;
   const cause = value.cause && typeof value.cause === "object" ? value.cause as { code?: unknown } : {};
   const timeout = status === 408 || status === 504 || value.name === "APIConnectionTimeoutError" || value.name === "AbortError" || cause.code === "ETIMEDOUT" || cause.code === "ECONNABORTED";
   if (status === 401 || status === 403) return { kind: "invalid_key", status, code: "PRECONDITION_FAILED", message: "A conexão com o serviço de IA está com uma credencial inválida. Avise a equipe responsável." };
-  if (status === 429) return { kind: "rate_limit", status, code: "TOO_MANY_REQUESTS", message: "O assistente está recebendo muitas solicitações agora. Tente novamente em instantes." };
-  if (status === 402) return { kind: "insufficient_balance", status, code: "SERVICE_UNAVAILABLE", message: "O serviço de IA está temporariamente indisponível. Tente novamente mais tarde." };
+  if (status === 429) return { kind: "rate_limit", status, code: "TOO_MANY_REQUESTS", message: "O assistente está processando muitas solicitações no momento. Aguarde um instante e tente novamente." };
   if (timeout) return { kind: "timeout", status, code: "GATEWAY_TIMEOUT", message: "O assistente demorou para responder. Tente novamente em instantes." };
   return { kind: "upstream", status, code: "BAD_GATEWAY", message: "Não consegui falar com o assistente agora. Tente novamente em instantes." };
 }
 
-function deepSeekDiagnostic(error: unknown) {
+function geminiDiagnostic(error: unknown) {
   const value = error && typeof error === "object" ? error as {
     status?: unknown;
     message?: unknown;
@@ -94,19 +94,39 @@ function deepSeekDiagnostic(error: unknown) {
   };
 }
 
+function isGeminiModelUnavailable(error: unknown) {
+  const diagnostic = geminiDiagnostic(error);
+  if (diagnostic.status !== 400 && diagnostic.status !== 404) return false;
+  return /model|modelo|not found|unavailable|not supported|unsupported|não encontrad|indisponível|não suportad/i.test(diagnostic.message);
+}
+
+function logGeminiFailure(error: unknown) {
+  const failure = classifyGeminiError(error);
+  console.error("[Gemini] Erro na chamada:", { kind: failure.kind, ...geminiDiagnostic(error) });
+  return failure;
+}
+
 async function createCompletion(client: OpenAI, messages: ChatCompletionMessageParam[]) {
   try {
-    return await client.chat.completions.create({ model: DEEPSEEK_MODEL, messages, tools: toolDefinitions, tool_choice: "auto", max_tokens: 700 });
+    return await client.chat.completions.create({ model: GEMINI_MODEL, messages, tools: toolDefinitions, tool_choice: "auto", max_tokens: 700 });
   } catch (error) {
-    const failure = classifyDeepSeekError(error);
-    console.error("[DeepSeek] Erro na chamada:", { kind: failure.kind, ...deepSeekDiagnostic(error) });
+    if (isGeminiModelUnavailable(error)) {
+      console.warn("[Gemini] Modelo principal indisponível; tentando o fallback Flash.", { model: GEMINI_FALLBACK_MODEL, ...geminiDiagnostic(error) });
+      try {
+        return await client.chat.completions.create({ model: GEMINI_FALLBACK_MODEL, messages, tools: toolDefinitions, tool_choice: "auto", max_tokens: 700 });
+      } catch (fallbackError) {
+        const failure = logGeminiFailure(fallbackError);
+        throw new TRPCError({ code: failure.code, message: failure.message });
+      }
+    }
+    const failure = logGeminiFailure(error);
     throw new TRPCError({ code: failure.code, message: failure.message });
   }
 }
 
 export async function chatWithTaskAssistant(userId: number, rawInput: unknown) {
   const input = chatInputSchema.parse(rawInput);
-  const deepSeekClient = createDeepSeekClient();
+  const geminiClient = createGeminiClient();
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "O banco de dados não está disponível." });
   const [ownedTasks, ownedCategories, groupRows] = await Promise.all([
@@ -132,7 +152,7 @@ export async function chatWithTaskAssistant(userId: number, rawInput: unknown) {
   let finalContent = "";
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-    const result = await createCompletion(deepSeekClient, messages);
+    const result = await createCompletion(geminiClient, messages);
     const choice = result.choices?.[0]?.message;
     if (!choice) throw new TRPCError({ code: "BAD_GATEWAY", message: "O assistente não retornou uma resposta. Tente novamente." });
     const calls = (choice.tool_calls ?? []).filter(call => call.type === "function").slice(0, MAX_TOOL_CALLS_PER_ROUND);

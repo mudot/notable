@@ -47,10 +47,10 @@ const createToolCall = (args: Record<string, unknown>) => ({
   function: { name: "create_task", arguments: JSON.stringify(args) },
 });
 
-describe("assistente de tarefas via DeepSeek", () => {
+describe("assistente de tarefas via Gemini", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("DEEPSEEK_API_KEY", "test-only-not-a-real-key");
+    vi.stubEnv("GEMINI_API_KEY", "test-only-not-a-real-key");
     const { db } = makeDb();
     mocks.getDb.mockResolvedValue(db);
     mocks.createCompletion.mockResolvedValue(completion());
@@ -61,17 +61,17 @@ describe("assistente de tarefas via DeepSeek", () => {
     vi.unstubAllEnvs();
   });
 
-  it("usa deepseek-flash, o endpoint oficial e preserva tools e mensagens PT-BR", async () => {
+  it("usa Gemini Flash pelo endpoint OpenAI-compatible e preserva tools e mensagens PT-BR", async () => {
     const result = await chatWithTaskAssistant(17, { message: "O que tenho para fazer hoje?" });
     expect(result).toEqual({ reply: "Tudo certo.", actions: [] });
     expect(mocks.clientOptions).toHaveBeenCalledWith(expect.objectContaining({
-      baseURL: "https://api.deepseek.com",
+      baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
       apiKey: "test-only-not-a-real-key",
       timeout: 20_000,
       maxRetries: 1,
     }));
     const payload = mocks.createCompletion.mock.calls[0][0];
-    expect(payload.model).toBe("deepseek-flash");
+    expect(payload.model).toBe("gemini-3.8-flash");
     expect(payload.tool_choice).toBe("auto");
     expect(payload.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["create_task", "update_task", "list_group_tasks", "create_group_task", "list_calendar_events"]);
     expect(payload.messages[0]).toMatchObject({ role: "system", content: expect.stringContaining("Responda sempre em português brasileiro") });
@@ -96,8 +96,8 @@ describe("assistente de tarefas via DeepSeek", () => {
     expect(result).toEqual({ reply: "Tudo certo.\n\nTarefa criada: “Ligar para Ana” (ID 83).", actions: ["Tarefa criada: “Ligar para Ana” (ID 83)."] });
   });
 
-  it("retorna erro claro sem criar cliente quando DEEPSEEK_API_KEY não está configurada", async () => {
-    vi.stubEnv("DEEPSEEK_API_KEY", "");
+  it("retorna erro claro sem criar cliente quando GEMINI_API_KEY não está configurada", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "");
     await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
       message: "O assistente de IA não está configurado neste ambiente.",
@@ -110,7 +110,6 @@ describe("assistente de tarefas via DeepSeek", () => {
     [401, "PRECONDITION_FAILED", "credencial inválida"],
     [403, "PRECONDITION_FAILED", "credencial inválida"],
     [429, "TOO_MANY_REQUESTS", "muitas solicitações"],
-    [402, "SERVICE_UNAVAILABLE", "temporariamente indisponível"],
     [504, "GATEWAY_TIMEOUT", "demorou para responder"],
   ] as const)("converte HTTP %s em mensagem PT-BR segura", async (status, code, messagePart) => {
     const secretMarker = "sk-test-never-log-this";
@@ -118,9 +117,22 @@ describe("assistente de tarefas via DeepSeek", () => {
     mocks.createCompletion.mockRejectedValueOnce(providerError);
     const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(chatWithTaskAssistant(17, { message: "Olá" })).rejects.toMatchObject({ code, message: expect.stringContaining(messagePart) });
-    expect(diagnostic).toHaveBeenCalledWith("[DeepSeek] Erro na chamada:", expect.objectContaining({ status, message: expect.stringContaining("raw provider detail [REDACTED]") }));
+    expect(diagnostic).toHaveBeenCalledWith("[Gemini] Erro na chamada:", expect.objectContaining({ status, message: expect.stringContaining("raw provider detail [REDACTED]") }));
+    if (status === 429) {
+      expect(mocks.createCompletion).toHaveBeenCalledTimes(1);
+    }
     expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(secretMarker);
     expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("test-only-not-a-real-key");
+  });
+
+  it("tenta o modelo Flash alternativo quando o modelo principal não está disponível", async () => {
+    mocks.createCompletion.mockRejectedValueOnce(Object.assign(new Error("model gemini-3.8-flash not found"), { status: 404 }));
+    mocks.createCompletion.mockResolvedValueOnce(completion("Fallback funcionando."));
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const result = await chatWithTaskAssistant(17, { message: "Olá" });
+    expect(result.reply).toBe("Fallback funcionando.");
+    expect(mocks.createCompletion.mock.calls.map(([payload]) => payload.model)).toEqual(["gemini-3.8-flash", "gemini-2.5-flash"]);
+    expect(warning).toHaveBeenCalledWith("[Gemini] Modelo principal indisponível; tentando o fallback Flash.", expect.objectContaining({ model: "gemini-2.5-flash", status: 404 }));
   });
 
   it("converte timeout de conexão em erro amigável sem registrar a exceção bruta", async () => {
