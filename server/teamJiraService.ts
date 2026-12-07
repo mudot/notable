@@ -1,10 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
 import { TRPCError } from "@trpc/server";
 import type { Express, Request, Response as ExpressResponse } from "express";
 import {
-  teamJiraConnections, teamJiraIssueLinks, teamMembers, teamTasks, teams,
+  teamJiraConnections, teamJiraIssueLinks, teamJiraServiceRequests, teamMembers, teamTasks, teams,
 } from "../drizzle/schema";
 import { getDb, getUserByOpenId } from "./db";
 import { createTeamTask } from "./teamTaskService";
@@ -99,6 +99,9 @@ async function jiraJson(response: globalThis.Response, forbiddenMessage?: string
       if (!parts.length && typeof body.message === "string") parts.push(body.message);
       detail = parts.join("; ").slice(0, 500) || undefined;
     } catch { /* Preserve the friendly status-only error for non-JSON responses. */ }
+    if (detail && /scope does not match|insufficient scope|scope.*not.*match/i.test(detail)) {
+      throw new TRPCError({ code: response.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN", message: "O token do Jira está sem permissão para esta ação. Certifique-se de incluir os escopos 'read:jira-work' e 'read:servicedesk-request' ao criar o token." });
+    }
     apiError(response.status, detail, forbiddenMessage);
   }
   try { return await response.json(); } catch { throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira retornou uma resposta inválida." }); }
@@ -157,13 +160,15 @@ export async function validateTeamJiraApiToken(siteUrlInput: string, emailInput:
     if (response.status === 401 && apiTokenType === "classic") throw new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou API Token inválido. Confira as credenciais e tente novamente." });
     await jiraJson(response, "A conta não tem permissão para acessar este site Jira.");
   }
-  try {
-    const profile = await response.json() as { accountId?: string; displayName?: string; emailAddress?: string };
-    if (!profile.accountId) throw new Error("missing account id");
-    return { siteUrl, email: apiTokenType === "classic" ? email : "", cloudId, displayName: profile.displayName?.slice(0, 255) || null };
-  } catch {
-    throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira retornou uma resposta de conta inválida." });
-  }
+  let profile: { accountId?: string; displayName?: string; emailAddress?: string };
+  try { profile = await response.json() as typeof profile; }
+  catch { throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira retornou uma resposta de conta inválida." }); }
+  if (!profile.accountId) throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira retornou uma resposta de conta inválida." });
+  const probeUrl = `${apiTokenType === "scoped" ? `${API_BASE}/${encodeURIComponent(cloudId!)}` : siteUrl}/rest/servicedeskapi/request?limit=1`;
+  const probe = await fetchImpl(probeUrl, { method: "GET", headers: { Accept: "application/json", "User-Agent": JIRA_USER_AGENT, Authorization: auth } });
+  if (probe.status !== 200 && probe.status !== 204) await jiraJson(probe, "A conta Jira não tem permissão para acessar solicitações do Service Management.");
+  await probe.body?.cancel().catch(() => undefined);
+  return { siteUrl, email: apiTokenType === "classic" ? email : "", cloudId, displayName: profile.displayName?.slice(0, 255) || null };
 }
 
 export async function connectTeamJiraWithApiToken(userId: number, teamId: number, siteUrl: string, email: string, token: string, apiTokenType: JiraApiTokenType = "classic", io?: FetchIO) {
@@ -216,7 +221,7 @@ async function authorizedJiraRequest(userId: number, teamId: number, path: strin
     const siteUrl = connection.siteUrl!.replace(/\/$/, "");
     const apiTokenType = connection.apiTokenType === "scoped" || (!connection.apiTokenType && token.startsWith("ATATT")) ? "scoped" : "classic";
     const requestHeaders = (authorization: string) => ({ Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? {}), "User-Agent": JIRA_USER_AGENT, Authorization: authorization });
-    const jiraPath = `/rest/api/3/${path.replace(/^\/+/, "")}`;
+    const jiraPath = path.startsWith("/rest/") ? path : `/rest/api/3/${path.replace(/^\/+/, "")}`;
     let cloudId = connection.cloudId;
     if (apiTokenType === "scoped") {
       if (!cloudId) cloudId = await getCloudId(siteUrl, fetchImpl);
@@ -257,7 +262,8 @@ async function authorizedJiraRequest(userId: number, teamId: number, path: strin
     const [latest] = await db.select().from(teamJiraConnections).where(eq(teamJiraConnections.teamId, teamId)).limit(1);
     if (latest) refreshRow = latest;
   }
-  const url = `${API_BASE}/${encodeURIComponent(connection.cloudId!)}/rest/api/3/${path.replace(/^\/+/, "")}`;
+  const apiPath = path.startsWith("/rest/") ? path : `/rest/api/3/${path.replace(/^\/+/, "")}`;
+  const url = `${API_BASE}/${encodeURIComponent(connection.cloudId!)}${apiPath}`;
   const send = (token: string) => fetchImpl(url, { ...init, headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? {}), "User-Agent": JIRA_USER_AGENT, Authorization: `Bearer ${token}` } });
   let response: globalThis.Response;
   try { response = await send(accessToken); } catch { throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível contactar o Jira." }); }
@@ -302,21 +308,68 @@ export async function getTeamJiraStatus(userId: number, teamId: number) {
   return { configured, connected, authMethod: connected ? row!.authMethod : null, siteName: connected ? row!.siteName : null, siteUrl: connected ? row!.siteUrl : null };
 }
 
-export async function listTeamJiraIssues(userId: number, teamId: number, jql?: string, io?: FetchIO) {
-  if (jql !== undefined && (typeof jql !== "string" || jql.length > 500)) throw new TRPCError({ code: "BAD_REQUEST", message: "A pesquisa JQL deve ter no máximo 500 caracteres." });
-  const fetchImpl = ioFetch(io);
-  const accessCheck = await authorizedJiraRequest(userId, teamId, "project", { method: "GET" }, fetchImpl);
-  if (!accessCheck.ok) await jiraJson(accessCheck, "A conta Jira não tem permissão para listar projetos. Verifique o acesso do usuário no Jira.");
-  await accessCheck.body?.cancel().catch(() => undefined);
+export async function listTeamJiraIssues(userId: number, teamId: number, _jql?: string, io?: FetchIO) {
+  const fetchImpl=ioFetch(io);
+  try {
+    const requests=await fetchServiceDeskRequests(userId,teamId,fetchImpl);
+    const db=await database();
+    const links=await db.select({jiraIssueId:teamJiraIssueLinks.jiraIssueId}).from(teamJiraIssueLinks).where(eq(teamJiraIssueLinks.teamId,teamId));
+    const imported=new Set(links.map(link=>link.jiraIssueId));
+    return {issues:requests.slice(0,50).map(row=>({id:row.issueId,key:row.issueKey,summary:row.summary,description:null,status:row.status,issueType:"Service Request",projectKey:null,alreadyImported:imported.has(row.issueId)}))};
+  } catch(error) {
+    if(error instanceof TRPCError && error.code==="FORBIDDEN") return {issues:[]};
+    throw error;
+  }
+}
 
-  const query = jql?.trim() || "ORDER BY created DESC";
-  const params = new URLSearchParams({ jql: query, maxResults: "50", fields: "summary,description,status,issuetype,project" });
-  const response = await authorizedJiraRequest(userId, teamId, `search/jql?${params.toString()}`, { method: "GET" }, fetchImpl);
-  const body = await jiraJson(response, "O Jira recusou a busca de issues. Verifique os escopos do token e as permissões de leitura e segurança de issues no projeto.") as { issues?: JiraIssue[] };
-  const db = await database();
-  const links = await db.select({ jiraIssueId: teamJiraIssueLinks.jiraIssueId }).from(teamJiraIssueLinks).where(eq(teamJiraIssueLinks.teamId, teamId));
-  const imported = new Set(links.map(link => link.jiraIssueId));
-  return { issues: (Array.isArray(body.issues) ? body.issues : []).slice(0, 50).map(issue => normalizedIssue(issue, imported.has(issue.id ?? ""))) };
+function jsmValues(body: any): any[] { return Array.isArray(body?.values) ? body.values : Array.isArray(body?.requests) ? body.requests : Array.isArray(body) ? body : []; }
+function jsmDate(value: any): Date | null {
+  const candidate = value && typeof value === "object" ? value.iso8601 ?? value.jira ?? value.epochMillis : value;
+  const date = typeof candidate === "number" ? new Date(candidate) : typeof candidate === "string" ? new Date(candidate) : null;
+  return date && Number.isFinite(date.getTime()) ? date : null;
+}
+function normalizeServiceRequest(raw: any) {
+  const issueKey = String(raw?.issueKey ?? raw?.key ?? raw?.issue?.key ?? "").slice(0,64);
+  const issueId = String(raw?.issueId ?? raw?.id ?? raw?.issue?.id ?? issueKey).slice(0,128);
+  if (!issueKey || !issueId) return null;
+  return { issueId, issueKey, summary: String(raw?.summary ?? raw?.issue?.fields?.summary ?? issueKey).slice(0,500),
+    status: String(raw?.currentStatus?.status ?? raw?.currentStatus ?? "").slice(0,255) || null,
+    reporterName: String(raw?.reporter?.displayName ?? "").slice(0,255) || null,
+    requestCreatedAt: jsmDate(raw?.createdDate), assigneeName: String(raw?.assignee?.displayName ?? "").slice(0,255) || null,
+    priorityName: String(raw?.priority?.name ?? "").slice(0,128) || null };
+}
+async function fetchServiceDeskRequests(userId:number, teamId:number, fetchImpl:typeof fetch) {
+  const results:any[]=[]; const seen=new Set<string>(); const limit=50;
+  for(let start=0; start<500; start+=limit) {
+    const params=new URLSearchParams({requestStatus:"OPEN_REQUESTS",limit:String(limit),start:String(start)});
+    const response=await authorizedJiraRequest(userId,teamId,`/rest/servicedeskapi/request?${params}`,{method:"GET"},fetchImpl);
+    const body=await jiraJson(response,"A conta Jira não tem permissão para listar solicitações do Service Management.");
+    const values=jsmValues(body);
+    for(const raw of values) { const item=normalizeServiceRequest(raw); if(item && !seen.has(item.issueId)){seen.add(item.issueId);results.push(item);} }
+    if(body?.isLast===true || values.length<limit || (Number.isFinite(body?.total) && start+values.length>=body.total)) break;
+  }
+  return results;
+}
+export async function listServiceDeskRequests(userId:number, teamId:number) {
+  const db=await database(); await requireMember(db,userId,teamId);
+  return db.select().from(teamJiraServiceRequests).where(eq(teamJiraServiceRequests.teamId,teamId)).orderBy(desc(teamJiraServiceRequests.requestCreatedAt)).limit(500);
+}
+export async function syncServiceDeskUpdates(userId:number, teamId:number, io?:FetchIO) {
+  const {db}=await connectionFor(userId,teamId); const fetchImpl=ioFetch(io);
+  const requests=await fetchServiceDeskRequests(userId,teamId,fetchImpl); let newReplies=0;
+  for(const item of requests) {
+    const [existing]=await db.select().from(teamJiraServiceRequests).where(and(eq(teamJiraServiceRequests.teamId,teamId),eq(teamJiraServiceRequests.issueId,item.issueId))).limit(1);
+    const params=new URLSearchParams({limit:"100",start:"0"});
+    const response=await authorizedJiraRequest(userId,teamId,`/rest/servicedeskapi/request/${encodeURIComponent(item.issueKey)}/comment?${params}`,{method:"GET"},fetchImpl);
+    const body=await jiraJson(response,"A conta Jira não tem permissão para ler respostas dos chamados.");
+    const comments=jsmValues(body).map((comment:any)=>({id:String(comment?.id??comment?.commentId??"").slice(0,128),at:jsmDate(comment?.created)})).filter((c:any)=>c.id||c.at).sort((a:any,b:any)=>(b.at?.getTime()??0)-(a.at?.getTime()??0));
+    const latest=comments[0]; const lastCommentId=latest?.id||existing?.lastCommentId||null; const lastCommentAt=latest?.at||existing?.lastCommentAt||null;
+    const changed=Boolean(existing && latest && ((latest.id && existing.lastCommentId && latest.id!==existing.lastCommentId) || (latest.at && existing.lastCommentAt && latest.at.getTime()>existing.lastCommentAt.getTime())));
+    if(changed)newReplies++;
+    await db.insert(teamJiraServiceRequests).values({...item,lastCommentId,lastCommentAt,hasNewReply:changed,syncedAt:new Date(),teamId})
+      .onConflictDoUpdate({target:[teamJiraServiceRequests.teamId,teamJiraServiceRequests.issueId],set:{...item,lastCommentId,lastCommentAt,hasNewReply:changed,syncedAt:new Date()}});
+  }
+  return {synced:requests.length,newReplies};
 }
 
 export async function importTeamJiraIssue(userId: number, teamId: number, issueKey: string, io?: FetchIO) {

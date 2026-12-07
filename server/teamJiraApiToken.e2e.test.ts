@@ -25,17 +25,18 @@ describe("Jira API Token connection (PGlite + mocked Atlassian)", () => {
     actors.push(person);
     const group = await caller(person).team.create({ name: "Jira Token" });
     const apiToken = "secret-test-token-123";
-    const mockFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ accountId: "acct-123", displayName: "Jira Owner" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const replies = [new Response(JSON.stringify({ accountId: "acct-123", displayName: "Jira Owner" }), { status: 200, headers: { "Content-Type": "application/json" } }), new Response(JSON.stringify({ values: [] }), { status: 200, headers: { "Content-Type": "application/json" } }), new Response(JSON.stringify({ values: [] }), { status: 200, headers: { "Content-Type": "application/json" } })];
+    const mockFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => replies.shift() ?? new Response("unexpected", {status:500}));
     vi.stubGlobal("fetch", mockFetch);
 
     const result = await caller(person).team.jira.connectWithApiToken({ teamId: group.id, siteUrl: "https://acme.atlassian.net", email, apiToken });
     expect(result).toMatchObject({ connected: true, authMethod: "api_token", siteUrl: "https://acme.atlassian.net" });
-    expect(mockFetch).toHaveBeenCalledOnce();
+    expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(mockFetch.mock.calls[0]![0]).toBe("https://acme.atlassian.net/rest/api/3/myself");
+    expect(String(mockFetch.mock.calls[1]![0])).toContain("/rest/servicedeskapi/request?limit=1");
     expect((mockFetch.mock.calls[0]![1] as RequestInit).headers).toMatchObject({ "User-Agent": "NotableTasks/1.0", Authorization: `Basic ${Buffer.from(`${email}:${apiToken}`).toString("base64")}` });
     await caller(person).team.jira.issues({ teamId: group.id });
-    expect(String(mockFetch.mock.calls[1]![0])).toBe("https://acme.atlassian.net/rest/api/3/project");
-    expect(String(mockFetch.mock.calls[2]![0])).toContain("https://acme.atlassian.net/rest/api/3/search/jql?");
+    expect(String(mockFetch.mock.calls[2]![0])).toContain("/rest/servicedeskapi/request?");
     for (const index of [1, 2]) expect((mockFetch.mock.calls[index]![1] as RequestInit).headers).toMatchObject({ "User-Agent": "NotableTasks/1.0", Authorization: `Basic ${Buffer.from(`${email}:${apiToken}`).toString("base64")}` });
     mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ id: "issue-77", key: "OPS-77" }), { status: 201, headers: { "Content-Type": "application/json" } }));
     const task = await caller(person).team.tasks.create({ teamId: group.id, title: "Criar issue Jira" });
@@ -75,7 +76,7 @@ describe("Jira API Token connection (PGlite + mocked Atlassian)", () => {
       new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }),
       new Response(JSON.stringify({ errorMessages: ["Direct endpoint denied"] }), { status: 403, headers: { "Content-Type": "application/json" } }),
       new Response(JSON.stringify({ cloudId: "cloud-id-123" }), { status: 200, headers: { "Content-Type": "application/json" } }),
-      new Response(JSON.stringify({ issues: [{ id: "77", key: "OPS-77", fields: { summary: "Accessible via gateway" } }] }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify({ values: [{ issueId: "77", issueKey: "OPS-77", summary: "Accessible via gateway" }], isLast: true }), { status: 200, headers: { "Content-Type": "application/json" } }),
       new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }),
       new Response(JSON.stringify({ errorMessages: ["Direct endpoint denied"] }), { status: 403, headers: { "Content-Type": "application/json" } }),
       new Response(JSON.stringify({ errorMessages: ["User lacks Browse Projects permission"] }), { status: 403, headers: { "Content-Type": "application/json" } }),
@@ -88,15 +89,15 @@ describe("Jira API Token connection (PGlite + mocked Atlassian)", () => {
     expect(result.issues).toMatchObject([{ key: "OPS-77", summary: "Accessible via gateway" }]);
     expect(mockFetch.mock.calls.map(call => String(call[0]))).toEqual([
       "https://gateway-test.atlassian.net/rest/api/3/myself",
-      "https://gateway-test.atlassian.net/rest/api/3/project",
-      expect.stringContaining("https://gateway-test.atlassian.net/rest/api/3/search/jql?"),
+      "https://gateway-test.atlassian.net/rest/servicedeskapi/request?limit=1",
+      expect.stringContaining("https://gateway-test.atlassian.net/rest/servicedeskapi/request?"),
       "https://gateway-test.atlassian.net/_edge/tenant_info",
-      expect.stringContaining("https://api.atlassian.com/ex/jira/cloud-id-123/rest/api/3/search/jql?"),
+      expect.stringContaining("https://api.atlassian.com/ex/jira/cloud-id-123/rest/servicedeskapi/request?"),
     ]);
     const tenantRequest = mockFetch.mock.calls[3]![1] as RequestInit;
     expect(tenantRequest.headers).toMatchObject({ "User-Agent": "NotableTasks/1.0" });
     expect(tenantRequest.headers).not.toHaveProperty("Authorization");
-    for (const index of [1, 2, 4]) {
+    for (const index of [0, 1, 2, 4]) {
       expect((mockFetch.mock.calls[index]![1] as RequestInit).headers).toMatchObject({
         "User-Agent": "NotableTasks/1.0",
         Authorization: `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`,
@@ -105,35 +106,26 @@ describe("Jira API Token connection (PGlite + mocked Atlassian)", () => {
     const [saved] = await db.select().from(teamJiraConnections).where((await import("drizzle-orm")).eq(teamJiraConnections.teamId, group.id));
     expect(saved).toMatchObject({ authMethod: "api_token", cloudId: "cloud-id-123" });
 
-    await expect(caller(person).team.jira.issues({ teamId: group.id })).rejects.toMatchObject({
-      code: "FORBIDDEN",
-      message: expect.stringContaining("User lacks Browse Projects permission"),
-    });
-    expect(mockFetch).toHaveBeenCalledTimes(8);
-    expect(mockFetch.mock.calls[7]![0]).toContain("https://api.atlassian.com/ex/jira/cloud-id-123/");
+    expect(mockFetch).toHaveBeenCalledTimes(5);
   });
 
-  it("stops at the project-access check when Jira denies project listing", async () => {
+  it("rejects connection when the JSM request validation returns 403", async () => {
     const email = `jira-no-project-${process.pid}@example.test`;
     const [person] = await db.insert(users).values({ openId: `jira-no-project-${process.pid}`, name: "No Project Access", email }).returning({ id: users.id, openId: users.openId, email: users.email, name: users.name });
     actors.push(person);
     const group = await caller(person).team.create({ name: "Jira Project Permission" });
     const replies = [
       new Response(JSON.stringify({ accountId: "acct-no-project", displayName: "No Project Access" }), { status: 200, headers: { "Content-Type": "application/json" } }),
-      new Response(JSON.stringify({ errorMessages: ["User cannot browse projects"] }), { status: 403, headers: { "Content-Type": "application/json" } }),
-      new Response(JSON.stringify({ cloudId: "cloud-no-project" }), { status: 200, headers: { "Content-Type": "application/json" } }),
-      new Response(JSON.stringify({ errorMessages: ["User cannot browse projects"] }), { status: 403, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify({ errorMessages: ["User cannot access service desk requests"] }), { status: 403, headers: { "Content-Type": "application/json" } }),
     ];
     const mockFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => replies.shift() ?? new Response("unexpected", { status: 500 }));
     vi.stubGlobal("fetch", mockFetch);
-    await caller(person).team.jira.connectWithApiToken({ teamId: group.id, siteUrl: "https://no-project.atlassian.net", email, apiToken: "no-project-token" });
-    await expect(caller(person).team.jira.issues({ teamId: group.id })).rejects.toMatchObject({
+    await expect(caller(person).team.jira.connectWithApiToken({ teamId: group.id, siteUrl: "https://no-project.atlassian.net", email, apiToken: "no-project-token" })).rejects.toMatchObject({
       code: "FORBIDDEN",
-      message: expect.stringContaining("User cannot browse projects"),
+      message: expect.stringContaining("User cannot access service desk requests"),
     });
-    expect(mockFetch).toHaveBeenCalledTimes(4);
-    expect(String(mockFetch.mock.calls[1]![0])).toContain("/rest/api/3/project");
-    expect(String(mockFetch.mock.calls[3]![0])).toContain("api.atlassian.com/ex/jira/cloud-no-project/rest/api/3/project");
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(String(mockFetch.mock.calls[1]![0])).toContain("/rest/servicedeskapi/request?limit=1");
   });
 
   it("connects and lists issues with a scoped token using Bearer on the gateway without an email", async () => {
@@ -144,8 +136,8 @@ describe("Jira API Token connection (PGlite + mocked Atlassian)", () => {
     const replies = [
       new Response(JSON.stringify({ cloudId: "scoped-cloud-456" }), { status: 200, headers: { "Content-Type": "application/json" } }),
       new Response(JSON.stringify({ accountId: "acct-scoped", displayName: "Scoped Owner" }), { status: 200, headers: { "Content-Type": "application/json" } }),
-      new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }),
-      new Response(JSON.stringify({ issues: [{ id: "88", key: "SCP-88", fields: { summary: "Scoped issue" } }] }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify({ values: [] }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify({ values: [{issueId:"88",issueKey:"SCP-88",summary:"Scoped issue"}], isLast:true }), { status: 200, headers: { "Content-Type": "application/json" } }),
     ];
     const mockFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => replies.shift() ?? new Response("unexpected request", { status: 500 }));
     vi.stubGlobal("fetch", mockFetch);
@@ -157,8 +149,8 @@ describe("Jira API Token connection (PGlite + mocked Atlassian)", () => {
     expect(mockFetch.mock.calls.map(call => String(call[0]))).toEqual([
       "https://scoped-test.atlassian.net/_edge/tenant_info",
       "https://api.atlassian.com/ex/jira/scoped-cloud-456/rest/api/3/myself",
-      "https://api.atlassian.com/ex/jira/scoped-cloud-456/rest/api/3/project",
-      expect.stringContaining("https://api.atlassian.com/ex/jira/scoped-cloud-456/rest/api/3/search/jql?"),
+      "https://api.atlassian.com/ex/jira/scoped-cloud-456/rest/servicedeskapi/request?limit=1",
+      expect.stringContaining("https://api.atlassian.com/ex/jira/scoped-cloud-456/rest/servicedeskapi/request?"),
     ]);
     for (const [index, call] of mockFetch.mock.calls.entries()) {
       const headers = (call[1] as RequestInit).headers as Record<string, string>;

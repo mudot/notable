@@ -22,7 +22,7 @@ import { confirmTeamAttachment, createTeamAttachmentUpload, deleteTeamAttachment
 import { installTeamExtension, listTeamExtensions, uninstallTeamExtension } from "./teamExtensionService";
 import { getTeamTimerState, pauseTeamTimer, startTeamTimer } from "./teamTimeTrackingService";
 import { configureTeamUrgentWebhook, teamUrgentWebhookConfigured } from "./teamWebhookService";
-import { beginTeamJiraAuthorization, connectTeamJiraWithApiToken, createJiraIssueFromTeamTask, disconnectTeamJira, getTeamJiraStatus, importTeamJiraIssue, listTeamJiraIssues } from "./teamJiraService";
+import { beginTeamJiraAuthorization, connectTeamJiraWithApiToken, createJiraIssueFromTeamTask, disconnectTeamJira, getTeamJiraStatus, importTeamJiraIssue, listTeamJiraIssues, listServiceDeskRequests, syncServiceDeskUpdates } from "./teamJiraService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -173,6 +173,8 @@ export const appRouter = router({
       connectWithApiToken: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), siteUrl: z.string().trim().url().max(512), email: z.string().trim().max(320).optional().default(""), apiTokenType: z.enum(["classic", "scoped"]).default("classic"), apiToken: z.string().trim().min(1).max(4096) })).mutation(({ ctx, input }) => connectTeamJiraWithApiToken(ctx.user.id, input.teamId, input.siteUrl, input.email, input.apiToken, input.apiTokenType)),
       disconnect: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).mutation(({ ctx, input }) => disconnectTeamJira(ctx.user.id, input.teamId)),
       issues: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), jql: z.string().max(500).optional() })).query(({ ctx, input }) => listTeamJiraIssues(ctx.user.id, input.teamId, input.jql)),
+      listRequests: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => listServiceDeskRequests(ctx.user.id,input.teamId)),
+      syncRequests: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).mutation(({ ctx, input }) => syncServiceDeskUpdates(ctx.user.id,input.teamId)),
       importIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), issueKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => importTeamJiraIssue(ctx.user.id, input.teamId, input.issueKey)),
       createIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive(), projectKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => createJiraIssueFromTeamTask(ctx.user.id, input.teamId, input.taskId, input.projectKey)),
     }),
