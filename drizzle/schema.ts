@@ -83,6 +83,37 @@ export const teamExtensions = pgTable("team_extensions", {
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ teamExtensionUnique: uniqueIndex("team_extensions_team_extension_unique").on(table.teamId, table.extensionId), teamIdx: index("team_extensions_team_id_idx").on(table.teamId) }));
 
+export const teamJiraConnections = pgTable("team_jira_connections", {
+  teamId: integer("teamId").primaryKey().references(() => teams.id, { onDelete: "cascade" }),
+  clientId: varchar("clientId", { length: 255 }).notNull(),
+  clientSecretCiphertext: text("clientSecretCiphertext").notNull(),
+  accessTokenCiphertext: text("accessTokenCiphertext"),
+  refreshTokenCiphertext: text("refreshTokenCiphertext"),
+  accessTokenExpiresAt: timestamp("accessTokenExpiresAt", { withTimezone: true, mode: "date" }),
+  cloudId: varchar("cloudId", { length: 255 }),
+  siteName: varchar("siteName", { length: 255 }),
+  siteUrl: varchar("siteUrl", { length: 512 }),
+  scope: varchar("scope", { length: 1024 }),
+  oauthStateJti: varchar("oauthStateJti", { length: 64 }),
+  connectedById: integer("connectedById").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export const teamJiraIssueLinks = pgTable("team_jira_issue_links", {
+  id: serial("id").primaryKey(),
+  teamId: integer("teamId").notNull().references(() => teams.id, { onDelete: "cascade" }),
+  taskId: integer("taskId").notNull().references(() => teamTasks.id, { onDelete: "cascade" }),
+  jiraIssueId: varchar("jiraIssueId", { length: 128 }).notNull(),
+  issueKey: varchar("issueKey", { length: 64 }).notNull(),
+  issueUrl: varchar("issueUrl", { length: 1024 }).notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({
+  teamIssueUnique: uniqueIndex("team_jira_issue_links_team_issue_unique").on(table.teamId, table.jiraIssueId),
+  teamTaskUnique: uniqueIndex("team_jira_issue_links_team_task_unique").on(table.teamId, table.taskId),
+  teamIdx: index("team_jira_issue_links_team_id_idx").on(table.teamId),
+}));
+
 export const teamTimeSessions = pgTable("team_time_sessions", {
   id: serial("id").primaryKey(),
   teamId: integer("teamId").notNull().references(() => teams.id, { onDelete: "cascade" }),

@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { teamMembers, teamTasks, tasks, users } from "../drizzle/schema";
 import { getDb } from "./db";
 import { recordTeamEvent } from "./teamActivityService";
+import { notifyUrgentTeamTask } from "./teamWebhookService";
 
 type TeamTaskDatabase = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
@@ -59,7 +60,7 @@ export async function createTeamTask(userId: number, input: {
   const db = await database();
   await requireMember(db, input.teamId, userId);
   await validateAssignee(db, input.teamId, input.assigneeId);
-  return db.transaction(async tx => {
+  const createdTask = await db.transaction(async tx => {
     const [created] = await tx.insert(teamTasks).values({
       teamId: input.teamId,
       title: input.title.trim(),
@@ -74,8 +75,10 @@ export async function createTeamTask(userId: number, input: {
       teamId: input.teamId, actorId: userId, action: "task_created", details: { taskId: created.id, title: input.title.trim() },
       notification: { title: "Nova tarefa no grupo", message: input.title.trim(), type: "new_task", link: `/groups/${input.teamId}`, recipients: input.assigneeId ? [input.assigneeId] : undefined },
     });
-    return { id: created.id };
+    return { id: created.id, title: input.title.trim(), description: input.description ?? null, priority: input.priority };
   });
+  await notifyUrgentTeamTask(input.teamId, createdTask);
+  return { id: createdTask.id };
 }
 
 export async function updateTeamTask(userId: number, input: {
@@ -84,7 +87,7 @@ export async function updateTeamTask(userId: number, input: {
 }) {
   const db = await database();
   await requireMember(db, input.teamId, userId);
-  const [existing] = await db.select({ id: teamTasks.id, title: teamTasks.title, status: teamTasks.status, assigneeId: teamTasks.assigneeId }).from(teamTasks)
+  const [existing] = await db.select({ id: teamTasks.id, title: teamTasks.title, description: teamTasks.description, status: teamTasks.status, priority: teamTasks.priority, assigneeId: teamTasks.assigneeId }).from(teamTasks)
     .where(and(eq(teamTasks.id, input.id), eq(teamTasks.teamId, input.teamId))).limit(1);
   if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa do grupo não encontrada." });
   if (input.assigneeId !== undefined) await validateAssignee(db, input.teamId, input.assigneeId);
@@ -98,6 +101,9 @@ export async function updateTeamTask(userId: number, input: {
       await recordTeamEvent(tx, { teamId: input.teamId, actorId: userId, action: "task_assigned", details: { taskId: input.id, title: existing.title, assigneeId: input.assigneeId }, notification: { title: "Tarefa atribuída a você", message: existing.title, type: "task_assigned", recipients: [input.assigneeId], link: `/groups/${input.teamId}` } });
     }
   });
+  if (input.priority === "urgent" && existing.priority !== "urgent") {
+    await notifyUrgentTeamTask(input.teamId, { id: input.id, title: existing.title, description: existing.description, priority: "urgent" });
+  }
   return { success: true };
 }
 

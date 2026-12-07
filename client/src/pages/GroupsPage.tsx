@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, ArrowLeft, BarChart3, CalendarDays, Check, ChevronRight, Clock3, Crown, Download, FileText, LoaderCircle, MessageCircle, MessageSquareText, Paperclip, Pause, Play, Plus, Puzzle, Send, Shield, Timer, Trash2, UserPlus, UsersRound, Vote, X } from "lucide-react";
+import { Activity, ArrowLeft, BarChart3, CalendarDays, Check, ChevronRight, Clock3, Crown, Download, FileText, LoaderCircle, MessageCircle, MessageSquareText, Paperclip, Pause, Play, Plus, Puzzle, Send, Shield, Timer, Trash2, UserPlus, UsersRound, Vote, X, LayoutDashboard, List, Link2, Unlink, FileDown, Webhook } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -14,7 +14,7 @@ type TeamTask = Outputs["team"]["tasks"]["list"][number];
 type TeamPoll = Outputs["team"]["polls"]["list"][number];
 type FeedPost = Outputs["team"]["feed"]["list"][number];
 type TeamSubtask = Outputs["team"]["subtasks"]["list"][number];
-type GroupTab = "members" | "tasks" | "polls" | "wall" | "activities" | "extensions" | "productivity-dashboard" | "time-tracking";
+type GroupTab = "members" | "tasks" | "polls" | "wall" | "activities" | "extensions" | TeamExtensionId;
 
 const roleLabel: Record<Group["role"], string> = { owner: "Dono", admin: "Admin", member: "Membro" };
 const tabItems: { id: GroupTab; label: string; icon: typeof UsersRound }[] = [
@@ -80,7 +80,7 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
   const canManage = group?.role === "owner" || group?.role === "admin";
   const canRemoveOthers = group?.role === "owner";
   const enabledExtensionIds = (extensionsQuery.data ?? []).map(item => item.extensionId).filter(isTeamExtensionId);
-  const extensionTabs = enabledExtensionIds.map(id => ({ id, label: TEAM_EXTENSION_CATALOG[id].tabLabel, icon: id === "productivity-dashboard" ? BarChart3 : Timer }));
+  const extensionTabs = enabledExtensionIds.flatMap(id => { const label = TEAM_EXTENSION_CATALOG[id].tabLabel; return label ? [{ id, label, icon: id === "productivity-dashboard" ? BarChart3 : id === "time-tracking" ? Timer : id === "team-calendar" ? CalendarDays : id === "urgent-webhooks" ? Webhook : Link2 }] : []; });
   const tabs = [...tabItems, ...extensionTabs, { id: "extensions" as const, label: "Extensões", icon: Puzzle }];
   const currentTab = (activeTab !== "extensions" && ![...tabItems.map(item => item.id), ...enabledExtensionIds].includes(activeTab)) ? "tasks" : activeTab;
 
@@ -123,12 +123,15 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
 
     <div className="group-tabs" role="tablist" aria-label="Seções do grupo">{tabs.map(tab => { const Icon = tab.icon; return <button key={tab.id} type="button" role="tab" aria-selected={currentTab === tab.id} className={`group-tab ${currentTab === tab.id ? "selected" : ""}`} onClick={() => setActiveTab(tab.id)}><Icon size={20} aria-hidden="true"/>{tab.label}</button>; })}</div>
 
-    {currentTab === "tasks" ? <GroupTasksPanel teamId={group.id} members={members} enableTimeTracking={enabledExtensionIds.includes("time-tracking")}/>
+    {currentTab === "tasks" ? <GroupTasksPanel teamId={group.id} groupName={group.name} members={members} enableTimeTracking={enabledExtensionIds.includes("time-tracking")} enableKanban={enabledExtensionIds.includes("custom-kanban")} enablePdf={enabledExtensionIds.includes("pdf-reports")}/>
       : currentTab === "wall" ? <GroupFeedPanel teamId={group.id}/>
       : currentTab === "polls" ? <GroupPollsPanel teamId={group.id}/>
       : currentTab === "activities" ? <GroupActivityPanel teamId={group.id}/>
       : currentTab === "productivity-dashboard" ? <GroupProductivityDashboard teamId={group.id}/>
       : currentTab === "time-tracking" ? <GroupTimeTrackingPanel teamId={group.id}/>
+      : currentTab === "team-calendar" ? <GroupTeamCalendar teamId={group.id}/>
+      : currentTab === "urgent-webhooks" ? <GroupWebhookPanel teamId={group.id} canManage={group.role === "owner"}/>
+      : currentTab === "jira-integration" ? <GroupJiraPanel teamId={group.id} canManage={group.role === "owner" || group.role === "admin"}/>
       : currentTab === "extensions" ? <GroupExtensionsPanel canManage={Boolean(canManage)} installedIds={enabledExtensionIds} busy={installExtension.isPending || uninstallExtension.isPending} onInstall={(extensionId: TeamExtensionId) => installExtension.mutate({ teamId: group.id, extensionId })} onUninstall={(extensionId: TeamExtensionId) => uninstallExtension.mutate({ teamId: group.id, extensionId })}/>
       : <section className="group-members-panel" aria-labelledby="group-members-title">
       <div className="group-section-heading"><div><h2 id="group-members-title">Membros</h2><p>As pessoas que fazem parte deste grupo.</p></div><span className="group-member-count">{members.length}</span></div>
@@ -142,7 +145,7 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
   </>;
 }
 
-function GroupTasksPanel({ teamId, members, enableTimeTracking }: { teamId: number; members: Member[]; enableTimeTracking: boolean }) {
+function GroupTasksPanel({ teamId, groupName, members, enableTimeTracking, enableKanban, enablePdf }: { teamId: number; groupName: string; members: Member[]; enableTimeTracking: boolean; enableKanban: boolean; enablePdf: boolean }) {
   const utils = trpc.useUtils();
   const query = trpc.team.tasks.list.useQuery({ teamId }, { retry: false });
   const timerState = trpc.team.timeTracking.state.useQuery({ teamId }, { enabled: enableTimeTracking, refetchInterval: enableTimeTracking ? 15_000 : false, retry: false });
@@ -163,6 +166,8 @@ function GroupTasksPanel({ teamId, members, enableTimeTracking }: { teamId: numb
   const [dueDate, setDueDate] = useState("");
   const [commentsTask, setCommentsTask] = useState<TeamTask | null>(null);
   const [detailsTask, setDetailsTask] = useState<TeamTask | null>(null);
+  const [kanban, setKanban] = useState(enableKanban);
+  useEffect(() => { if (!enableKanban) setKanban(false); }, [enableKanban]);
   const refresh = () => utils.team.tasks.list.invalidate({ teamId });
   const create = trpc.team.tasks.create.useMutation({ onSuccess: async () => { await refresh(); setOpen(false); setTitle(""); setDescription(""); setPriority("medium"); setAssigneeId(""); setDueDate(""); toast.success("Tarefa adicionada ao grupo."); }, onError: error => toast.error(error.message) });
   const update = trpc.team.tasks.update.useMutation({ onSuccess: () => void refresh(), onError: error => toast.error(error.message) });
@@ -175,12 +180,30 @@ function GroupTasksPanel({ teamId, members, enableTimeTracking }: { teamId: numb
     const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
     return local.toISOString().slice(0, 16);
   };
+  const exportPdf = async () => {
+    try {
+      const { jsPDF } = await import("jspdf");
+      const pdf = new jsPDF();
+      pdf.setFontSize(18); pdf.text(`Relatório de tarefas — ${groupName}`, 14, 18);
+      pdf.setFontSize(10); pdf.text(`Gerado em ${new Date().toLocaleString("pt-BR")}`, 14, 26);
+      let y = 38;
+      for (const task of items) {
+        if (y > 275) { pdf.addPage(); y = 18; }
+        const status = statuses[task.status]; const priority = priorities[task.priority];
+        const lines = pdf.splitTextToSize(`${task.title} · ${status} · ${priority}${task.dueDate ? ` · Vence ${new Date(task.dueDate).toLocaleDateString("pt-BR")}` : ""}`, 180);
+        pdf.text(lines, 14, y); y += Math.max(8, lines.length * 5 + 2);
+      }
+      if (!items.length) pdf.text("Ainda não há tarefas neste grupo.", 14, y);
+      pdf.save(`tarefas-grupo-${teamId}.pdf`);
+    } catch { toast.error("Não foi possível gerar o relatório PDF."); }
+  };
   return <section className="group-tasks-panel" role="tabpanel" aria-labelledby="group-tasks-title">
-    <div className="group-section-heading"><div><h2 id="group-tasks-title">Tarefas do grupo</h2><p>Planejem juntos e acompanhem cada próximo passo.</p></div><button className="button-primary group-action-lg" onClick={() => setOpen(true)}><Plus size={17}/> Nova Tarefa</button></div>
+    <div className="group-section-heading"><div><h2 id="group-tasks-title">Tarefas do grupo</h2><p>Planejem juntos e acompanhem cada próximo passo.</p></div><div className="team-task-actions">{enablePdf && <button type="button" className="button-secondary" onClick={() => void exportPdf()}><FileDown size={15}/> Exportar PDF</button>}{enableKanban && <div className="team-view-toggle" role="group" aria-label="Vista das tarefas"><button type="button" aria-pressed={!kanban} onClick={() => setKanban(false)}><List size={14}/> Lista</button><button type="button" aria-pressed={kanban} onClick={() => setKanban(true)}><LayoutDashboard size={14}/> Kanban</button></div>}<button className="button-primary group-action-lg" onClick={() => setOpen(true)}><Plus size={17}/> Nova Tarefa</button></div></div>
     {query.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando tarefas…</div>
       : query.isError ? <div className="group-inline-error" role="alert">{query.error.message} <button className="button-quiet" onClick={() => void query.refetch()}>Tentar novamente</button></div>
         : items.length === 0 ? <div className="group-tasks-empty"><div className="group-placeholder-icon"><Check size={21}/></div><h3>Nenhuma tarefa compartilhada ainda</h3><p>Adicione o primeiro próximo passo e organize-o com o grupo.</p><button className="button-secondary" onClick={() => setOpen(true)}><Plus size={15}/> Criar primeira tarefa</button></div>
-          : <div className="group-task-list">{items.map(task => <article className="group-task-card" key={task.id}>
+          : kanban ? <div className="team-kanban-board">{(["todo", "in_progress", "done"] as const).map(status => <section className="team-kanban-column" key={status}><h3>{statuses[status]} <span>{items.filter(task => task.status === status).length}</span></h3>{items.filter(task => task.status === status).map(task => <article className="group-task-card" key={task.id}><div className="group-task-copy"><span className={`group-task-status-dot ${task.status}`}/><div><h3>{task.title}</h3>{task.description && <p>{task.description}</p>}<div className="group-task-meta">{task.assigneeName || task.assigneeEmail || "Sem responsável"}{task.dueDate && <span className="group-task-due"><CalendarDays size={13}/>{new Date(task.dueDate).toLocaleDateString("pt-BR")}</span>}</div></div></div><div className="group-task-controls"><span className={`group-priority-badge ${task.priority}`}>{priorities[task.priority]}</span><select aria-label={`Mover ${task.title}`} value={task.status} onChange={event => update.mutate({ teamId, id: task.id, status: event.target.value as TeamTask["status"] })}>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div></article>)}</section>)}</div>
+            : <div className="group-task-list">{items.map(task => <article className="group-task-card" key={task.id}>
             <div className="group-task-copy"><span className={`group-task-status-dot ${task.status}`}/><div><h3>{task.title}</h3>{task.description && <p>{task.description}</p>}<div className="group-task-meta">
               {task.assigneeId ? <span className="group-task-assignee"><span className="group-task-avatar">{(task.assigneeName?.trim() || task.assigneeEmail || "?").slice(0, 1).toLocaleUpperCase("pt-BR")}</span>{task.assigneeName?.trim() || task.assigneeEmail || "Membro"}</span> : <span className="group-task-assignee-unassigned">Sem responsável</span>}
               {task.dueDate && <span className="group-task-due"><CalendarDays size={13}/>{new Date(task.dueDate).toLocaleString("pt-BR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).replace(".", "")}</span>}
@@ -455,6 +478,47 @@ function GroupExtensionsPanel({ canManage, installedIds, busy, onInstall, onUnin
 }) {
   return <section className="group-extension-panel" role="tabpanel" aria-label="Extensões do grupo"><div className="group-section-heading"><div><h2>Extensões do grupo</h2><p>Ative recursos adicionais para organizar melhor o trabalho em conjunto.</p></div><Puzzle size={20}/></div>
     {!canManage && <p className="extension-permission-note"><Shield size={15}/>Somente o dono ou um admin pode ativar ou remover extensões. Você ainda pode usar as extensões já ativadas.</p>}
-    <div className="extension-catalog">{(Object.keys(TEAM_EXTENSION_CATALOG) as TeamExtensionId[]).map(id => { const item = TEAM_EXTENSION_CATALOG[id]; const installed = installedIds.includes(id); const Icon = id === "productivity-dashboard" ? BarChart3 : Timer; return <article className={`extension-card ${installed ? "installed" : ""}`} key={id}><span className="extension-card-icon"><Icon size={19}/></span><div className="extension-card-copy"><h3>{item.title}</h3><p>{item.description}</p>{installed && <span className="extension-installed"><Check size={13}/>Ativada neste grupo</span>}</div><button type="button" className={installed ? "button-secondary" : "button-primary"} disabled={!canManage || busy} onClick={() => installed ? onUninstall(id) : onInstall(id)}>{installed ? "Remover" : "Ativar"}</button></article>; })}</div>
+    <div className="extension-catalog">{(Object.keys(TEAM_EXTENSION_CATALOG) as TeamExtensionId[]).map(id => { const item = TEAM_EXTENSION_CATALOG[id]; const installed = installedIds.includes(id); const Icon = id === "productivity-dashboard" ? BarChart3 : id === "time-tracking" ? Timer : id === "pdf-reports" ? FileText : id === "custom-kanban" ? LayoutDashboard : id === "team-calendar" ? CalendarDays : id === "urgent-webhooks" ? Webhook : Link2; return <article className={`extension-card ${installed ? "installed" : ""}`} key={id}><span className="extension-card-icon"><Icon size={19}/></span><div className="extension-card-copy"><h3>{item.title}</h3><p>{item.description}</p>{installed && <span className="extension-installed"><Check size={13}/>Ativada neste grupo</span>}</div><button type="button" className={installed ? "button-secondary" : "button-primary"} disabled={!canManage || busy} onClick={() => installed ? onUninstall(id) : onInstall(id)}>{installed ? "Remover" : "Ativar"}</button></article>; })}</div>
+  </section>;
+}
+
+function GroupTeamCalendar({ teamId }: { teamId: number }) {
+  const query = trpc.team.tasks.list.useQuery({ teamId }, { retry: false });
+  const dated = (query.data ?? []).filter(task => task.dueDate).sort((a, b) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime());
+  const dateLabel = (value: Date) => value.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  return <section className="group-extension-panel" role="tabpanel" aria-label="Calendário da equipa"><div className="group-section-heading"><div><h2>Calendário da equipa</h2><p>Tarefas do grupo organizadas pelas respetivas datas de vencimento.</p></div><CalendarDays size={20}/></div>
+    {query.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>A carregar calendário…</div> : query.isError ? <div className="group-inline-error" role="alert">{query.error.message}</div> : dated.length ? <div className="team-calendar-list">{dated.map(task => <article key={task.id} className="team-calendar-item"><div className="team-calendar-date"><b>{new Date(task.dueDate!).getDate()}</b><span>{new Date(task.dueDate!).toLocaleDateString("pt-BR", { month: "short" }).replace(".", "")}</span></div><div><time>{dateLabel(new Date(task.dueDate!))}</time><h3>{task.title}</h3><small>{task.assigneeName || task.assigneeEmail || "Sem responsável"}</small></div><span className={`group-priority-badge ${task.priority}`}>{task.priority === "urgent" ? "Urgente" : task.priority === "high" ? "Alta" : task.priority === "medium" ? "Média" : "Baixa"}</span></article>)}</div> : <div className="team-feed-empty"><CalendarDays size={20}/><h3>Sem tarefas com vencimento</h3><p>As tarefas com data aparecerão aqui.</p></div>}
+  </section>;
+}
+
+function GroupWebhookPanel({ teamId, canManage }: { teamId: number; canManage: boolean }) {
+  const utils = trpc.useUtils();
+  const status = trpc.team.urgentWebhook.status.useQuery({ teamId }, { retry: false });
+  const [url, setUrl] = useState("");
+  const save = trpc.team.urgentWebhook.configure.useMutation({ onSuccess: async result => { await utils.team.urgentWebhook.status.invalidate({ teamId }); setUrl(""); toast.success(result.configured ? "Webhook seguro guardado." : "Webhook removido."); }, onError: error => toast.error(error.message) });
+  return <section className="group-extension-panel" role="tabpanel" aria-label="Alertas webhook"><div className="group-section-heading"><div><h2>Alertas para tarefas urgentes</h2><p>Notifique um canal do Slack ou Discord quando uma tarefa ficar urgente.</p></div><Webhook size={20}/></div>
+    {status.isLoading ? <div className="groups-loading"><LoaderCircle size={17}/>A carregar configuração…</div> : status.isError ? <div className="group-inline-error" role="alert">{status.error.message}</div> : <><p className="webhook-state"><span className={status.data?.configured ? "connected" : ""}/>{status.data?.configured ? "Webhook configurado (endereço protegido)" : "Nenhum webhook configurado"}</p>{canManage ? <form className="team-webhook-form" onSubmit={event => { event.preventDefault(); save.mutate({ teamId, url: url.trim() || null }); }}><label className="field-label">URL de webhook do Slack ou Discord<input type="url" maxLength={2048} placeholder="https://hooks.slack.com/services/…" value={url} onChange={event => setUrl(event.target.value)}/></label><div><small>A URL é guardada cifrada e nunca é apresentada novamente.</small><div className="dialog-actions"><button type="button" className="button-secondary" disabled={!status.data?.configured || save.isPending} onClick={() => save.mutate({ teamId, url: null })}><Unlink size={14}/> Remover</button><button className="button-primary" disabled={!url.trim() || save.isPending}><Webhook size={14}/> Guardar webhook</button></div></div></form> : <p className="extension-permission-note"><Shield size={15}/>Só o dono do grupo pode alterar esta configuração.</p>}</>}
+  </section>;
+}
+
+function GroupJiraPanel({ teamId, canManage }: { teamId: number; canManage: boolean }) {
+  const utils = trpc.useUtils();
+  const status = trpc.team.jira.status.useQuery({ teamId }, { retry: false });
+  const tasks = trpc.team.tasks.list.useQuery({ teamId }, { retry: false });
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [projectKey, setProjectKey] = useState("");
+  const connect = trpc.team.jira.connect.useMutation({ onSuccess: result => { setClientSecret(""); window.location.assign(result.url); }, onError: error => toast.error(error.message) });
+  const disconnect = trpc.team.jira.disconnect.useMutation({ onSuccess: () => void utils.team.jira.status.invalidate({ teamId }), onError: error => toast.error(error.message) });
+  const issues = trpc.team.jira.issues.useQuery({ teamId }, { enabled: Boolean(status.data?.connected), retry: false });
+  const issueRows = issues.data?.issues ?? [];
+  const siteUrl = status.data?.siteUrl ?? "";
+  const importIssue = trpc.team.jira.importIssue.useMutation({ onSuccess: async result => { await Promise.all([utils.team.tasks.list.invalidate({ teamId }), utils.team.jira.issues.invalidate({ teamId })]); toast.success(result.created ? `Issue ${result.link.issueKey} importada como tarefa.` : "Esta issue já está ligada a uma tarefa."); }, onError: error => toast.error(error.message) });
+  const createIssue = trpc.team.jira.createIssue.useMutation({ onSuccess: async result => { await utils.team.jira.issues.invalidate({ teamId }); toast.success(result.created ? `Issue ${result.link.issueKey} criada no Jira.` : "A tarefa já está ligada ao Jira."); }, onError: error => toast.error(error.message) });
+  return <section className="group-extension-panel" role="tabpanel" aria-label="Integração Jira"><div className="group-section-heading"><div><h2>Jira Cloud</h2><p>Ligue um projeto Atlassian, importe issues e publique tarefas do grupo.</p></div><Link2 size={20}/></div>
+    {status.isLoading ? <div className="groups-loading"><LoaderCircle size={17}/>A carregar ligação…</div> : status.isError ? <div className="group-inline-error" role="alert">{status.error.message}</div> : status.data?.connected ? <><div className="jira-connected-card"><span><Check size={16}/></span><div><b>{status.data?.siteName || "Jira Cloud ligado"}</b><small>{siteUrl}</small></div>{canManage && <button type="button" className="button-secondary" onClick={() => { if (window.confirm("Desligar a integração Jira deste grupo?")) disconnect.mutate({ teamId }); }} disabled={disconnect.isPending}><Unlink size={14}/> Desligar</button>}</div>
+      <section className="jira-issues"><h3>Issues do Jira</h3>{issues.isLoading ? <div className="groups-loading"><LoaderCircle size={16}/>A carregar issues…</div> : issues.isError ? <div className="group-inline-error" role="alert">{issues.error.message}</div> : issueRows.length ? issueRows.map(issue => <article key={issue.id} className="jira-issue-row"><div><a href={`${siteUrl}/browse/${encodeURIComponent(issue.key)}`} target="_blank" rel="noreferrer">{issue.key}</a><b>{issue.summary}</b><small>{issue.status || "Sem estado"}</small></div><button className="button-secondary" disabled={issue.alreadyImported || importIssue.isPending} onClick={() => importIssue.mutate({ teamId, issueKey: issue.key })}>{issue.alreadyImported ? "Importada" : "Importar tarefa"}</button></article>) : <p className="team-detail-empty">Não há issues para apresentar.</p>}</section>
+      <section className="jira-publish"><h3>Criar issues a partir das tarefas</h3><label className="field-label">Chave do projeto Jira<input value={projectKey} maxLength={64} placeholder="Ex.: PROJ" onChange={event => setProjectKey(event.target.value.toUpperCase())}/></label>{tasks.data?.map(task => <div className="jira-task-row" key={task.id}><span>{task.title}</span><button type="button" className="button-secondary" disabled={!projectKey.trim() || createIssue.isPending} onClick={() => createIssue.mutate({ teamId, taskId: task.id, projectKey: projectKey.trim() })}>Criar issue</button></div>)}</section>
+    </> : <>{canManage ? <form className="team-jira-connect" onSubmit={event => { event.preventDefault(); connect.mutate({ teamId, clientId: clientId.trim(), clientSecret }); }}><p>Introduza as credenciais OAuth 2.0 (3LO) da sua aplicação Atlassian. O segredo é cifrado no servidor e não é devolvido ao browser.</p><label className="field-label">Client ID<input required maxLength={255} value={clientId} onChange={event => setClientId(event.target.value)}/></label><label className="field-label">Client Secret<input required type="password" maxLength={2048} value={clientSecret} onChange={event => setClientSecret(event.target.value)} autoComplete="new-password"/></label><button className="button-primary" disabled={connect.isPending}><Link2 size={15}/>{connect.isPending ? "A preparar…" : "Ligar Jira Cloud"}</button><small>Callback OAuth: https://notable-tasks.onrender.com/api/auth/jira/callback</small></form> : <p className="extension-permission-note"><Shield size={15}/>Só um owner ou admin pode configurar a ligação Jira.</p>}</>}
   </section>;
 }

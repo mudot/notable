@@ -4,6 +4,7 @@ import { createServer } from "http";
 import { Agent, setGlobalDispatcher } from "undici";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerGoogleCalendarOAuthRoutes } from "../googleCalendarOAuth";
+import { registerTeamJiraOAuthRoute } from "../teamJiraService";
 import { registerGoogleCalendarWebhookRoute } from "../googleCalendarWebhook";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
@@ -29,6 +30,7 @@ async function startServer() {
   });
   registerScannerUploadRoute(app);
   registerGoogleCalendarOAuthRoutes(app);
+  registerTeamJiraOAuthRoute(app);
   registerGoogleCalendarWebhookRoute(app);
   // tRPC API
   app.use(

@@ -21,6 +21,8 @@ import { createTeamSubtask, deleteTeamSubtask, listTeamSubtasks, updateTeamSubta
 import { confirmTeamAttachment, createTeamAttachmentUpload, deleteTeamAttachment, listTeamAttachments } from "./teamAttachmentService";
 import { installTeamExtension, listTeamExtensions, uninstallTeamExtension } from "./teamExtensionService";
 import { getTeamTimerState, pauseTeamTimer, startTeamTimer } from "./teamTimeTrackingService";
+import { configureTeamUrgentWebhook, teamUrgentWebhookConfigured } from "./teamWebhookService";
+import { beginTeamJiraAuthorization, createJiraIssueFromTeamTask, disconnectTeamJira, getTeamJiraStatus, importTeamJiraIssue, listTeamJiraIssues } from "./teamJiraService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -158,8 +160,20 @@ export const appRouter = router({
       .mutation(({ ctx, input }) => removeTeamMember(ctx.user.id, input.teamId, input.userId)),
     extensions: router({
       list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => listTeamExtensions(ctx.user.id, input.teamId)),
-      install: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), extensionId: z.enum(["productivity-dashboard", "time-tracking"]) })).mutation(({ ctx, input }) => installTeamExtension(ctx.user.id, input.teamId, input.extensionId)),
-      uninstall: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), extensionId: z.enum(["productivity-dashboard", "time-tracking"]) })).mutation(({ ctx, input }) => uninstallTeamExtension(ctx.user.id, input.teamId, input.extensionId)),
+      install: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), extensionId: z.enum(["productivity-dashboard", "time-tracking", "pdf-reports", "custom-kanban", "team-calendar", "urgent-webhooks", "jira-integration"]) })).mutation(({ ctx, input }) => installTeamExtension(ctx.user.id, input.teamId, input.extensionId)),
+      uninstall: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), extensionId: z.enum(["productivity-dashboard", "time-tracking", "pdf-reports", "custom-kanban", "team-calendar", "urgent-webhooks", "jira-integration"]) })).mutation(({ ctx, input }) => uninstallTeamExtension(ctx.user.id, input.teamId, input.extensionId)),
+    }),
+    urgentWebhook: router({
+      status: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => teamUrgentWebhookConfigured(ctx.user.id, input.teamId).then(configured => ({ configured }))),
+      configure: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), url: z.string().max(2048).nullable() })).mutation(({ ctx, input }) => configureTeamUrgentWebhook(ctx.user.id, input.teamId, input.url)),
+    }),
+    jira: router({
+      status: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => getTeamJiraStatus(ctx.user.id, input.teamId)),
+      connect: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), clientId: z.string().trim().min(1).max(255), clientSecret: z.string().min(1).max(2048) })).mutation(({ ctx, input }) => beginTeamJiraAuthorization(ctx.user.id, input.teamId, input.clientId, input.clientSecret)),
+      disconnect: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).mutation(({ ctx, input }) => disconnectTeamJira(ctx.user.id, input.teamId)),
+      issues: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), jql: z.string().max(500).optional() })).query(({ ctx, input }) => listTeamJiraIssues(ctx.user.id, input.teamId, input.jql)),
+      importIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), issueKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => importTeamJiraIssue(ctx.user.id, input.teamId, input.issueKey)),
+      createIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive(), projectKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => createJiraIssueFromTeamTask(ctx.user.id, input.teamId, input.taskId, input.projectKey)),
     }),
     timeTracking: router({
       state: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => getTeamTimerState(ctx.user.id, input.teamId)),

@@ -25,7 +25,11 @@ export async function listTeamExtensions(userId: number, teamId: number) {
   await membership(db, userId, teamId);
   const rows = await db.select({ id: teamExtensions.id, extensionId: teamExtensions.extensionId, isEnabled: teamExtensions.isEnabled, settingsJson: teamExtensions.settingsJson })
     .from(teamExtensions).where(and(eq(teamExtensions.teamId, teamId), eq(teamExtensions.isEnabled, true)));
-  return rows.filter(row => isTeamExtensionId(row.extensionId));
+  return rows.filter(row => isTeamExtensionId(row.extensionId)).map(row => {
+    if (row.extensionId !== "urgent-webhooks" || !row.settingsJson || typeof row.settingsJson !== "object" || Array.isArray(row.settingsJson)) return row;
+    const { webhookUrlCiphertext: _privateCiphertext, ...publicSettings } = row.settingsJson as Record<string, unknown>;
+    return { ...row, settingsJson: publicSettings };
+  });
 }
 
 export async function installTeamExtension(userId: number, teamId: number, extensionId: string) {
