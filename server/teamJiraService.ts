@@ -82,12 +82,12 @@ function safeSiteUrl(value: unknown): string | null {
     return url.protocol === "https:" && url.hostname.toLowerCase().endsWith(".atlassian.net") && url.hostname.split(".").length >= 3 && !url.username && !url.password ? `https://${url.hostname}` : null;
   } catch { return null; }
 }
-function apiError(status: number, detail?: string): never {
+function apiError(status: number, detail?: string, forbiddenMessage?: string): never {
   const code = status === 401 ? "UNAUTHORIZED" : status === 403 ? "FORBIDDEN" : status === 404 ? "NOT_FOUND" : "BAD_GATEWAY";
-  const message = status === 401 ? "As credenciais Jira foram recusadas." : status === 403 ? "O token foi validado, mas a conta não tem permissão de leitura no projeto. Verifique se você consegue acessar o projeto no Jira." : status === 404 ? "O recurso Jira solicitado não foi encontrado." : "O Jira não conseguiu concluir a solicitação.";
+  const message = status === 401 ? "As credenciais Jira foram recusadas." : status === 403 ? forbiddenMessage ?? "A conta Jira não tem permissão para esta operação." : status === 404 ? "O recurso Jira solicitado não foi encontrado." : "O Jira não conseguiu concluir a solicitação.";
   throw new TRPCError({ code, message: detail ? `${message} Detalhe do Jira: ${detail.slice(0, 500)}` : message });
 }
-async function jiraJson(response: globalThis.Response): Promise<any> {
+async function jiraJson(response: globalThis.Response, forbiddenMessage?: string): Promise<any> {
   if (!response.ok) {
     let detail: string | undefined;
     try {
@@ -98,7 +98,7 @@ async function jiraJson(response: globalThis.Response): Promise<any> {
       if (!parts.length && typeof body.message === "string") parts.push(body.message);
       detail = parts.join("; ").slice(0, 500) || undefined;
     } catch { /* Preserve the friendly status-only error for non-JSON responses. */ }
-    apiError(response.status, detail);
+    apiError(response.status, detail, forbiddenMessage);
   }
   try { return await response.json(); } catch { throw new TRPCError({ code: "BAD_GATEWAY", message: "O Jira retornou uma resposta inválida." }); }
 }
@@ -272,10 +272,15 @@ export async function getTeamJiraStatus(userId: number, teamId: number) {
 
 export async function listTeamJiraIssues(userId: number, teamId: number, jql?: string, io?: FetchIO) {
   if (jql !== undefined && (typeof jql !== "string" || jql.length > 500)) throw new TRPCError({ code: "BAD_REQUEST", message: "A pesquisa JQL deve ter no máximo 500 caracteres." });
+  const fetchImpl = ioFetch(io);
+  const accessCheck = await authorizedJiraRequest(userId, teamId, "project", { method: "GET" }, fetchImpl);
+  if (!accessCheck.ok) await jiraJson(accessCheck, "A conta Jira não tem permissão para listar projetos. Verifique o acesso do usuário no Jira.");
+  await accessCheck.body?.cancel().catch(() => undefined);
+
   const query = jql?.trim() || "ORDER BY created DESC";
   const params = new URLSearchParams({ jql: query, maxResults: "50", fields: "summary,description,status,issuetype,project" });
-  const response = await authorizedJiraRequest(userId, teamId, `search/jql?${params.toString()}`, { method: "GET" }, ioFetch(io));
-  const body = await jiraJson(response) as { issues?: JiraIssue[] };
+  const response = await authorizedJiraRequest(userId, teamId, `search/jql?${params.toString()}`, { method: "GET" }, fetchImpl);
+  const body = await jiraJson(response, "O Jira recusou a busca de issues. Verifique os escopos do token e as permissões de leitura e segurança de issues no projeto.") as { issues?: JiraIssue[] };
   const db = await database();
   const links = await db.select({ jiraIssueId: teamJiraIssueLinks.jiraIssueId }).from(teamJiraIssueLinks).where(eq(teamJiraIssueLinks.teamId, teamId));
   const imported = new Set(links.map(link => link.jiraIssueId));

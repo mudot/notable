@@ -38,7 +38,9 @@ describe("Team Jira OAuth helpers", () => {
     expect(protectedHeader.alg).toBe("HS256");
     expect(payload).toMatchObject({ sub: "37", teamId: 12, jti: "nonce-abc" });
     expect(payload.exp! - payload.iat!).toBe(600);
-    await expect(jwtVerify(`${token.slice(0, -1)}x`, key, { algorithms: ["HS256"], issuer: "notable-team-jira", audience: "team-jira-callback" })).rejects.toThrow();
+    const [header, claims, signature] = token.split(".");
+    const alteredSignature = `${signature![0] === "A" ? "B" : "A"}${signature!.slice(1)}`;
+    await expect(jwtVerify(`${header}.${claims}.${alteredSignature}`, key, { algorithms: ["HS256"], issuer: "notable-team-jira", audience: "team-jira-callback" })).rejects.toThrow();
   });
 
   it("fails closed when the server JWT secret is unavailable or weak", async () => {
