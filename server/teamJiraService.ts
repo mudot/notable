@@ -100,7 +100,7 @@ async function jiraJson(response: globalThis.Response, forbiddenMessage?: string
       detail = parts.join("; ").slice(0, 500) || undefined;
     } catch { /* Preserve the friendly status-only error for non-JSON responses. */ }
     if (detail && /scope does not match|insufficient scope|scope.*not.*match/i.test(detail)) {
-      throw new TRPCError({ code: response.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN", message: "O token do Jira está sem permissão para esta ação. Certifique-se de incluir os escopos 'read:jira-work' e 'read:servicedesk-request' ao criar o token." });
+      throw new TRPCError({ code: response.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN", message: "O token do Jira está sem permissão. Para tokens com escopo, certifique-se de incluir 'read:request:jira-service-management' e 'read:user:jira'." });
     }
     apiError(response.status, detail, forbiddenMessage);
   }
@@ -232,7 +232,8 @@ async function authorizedJiraRequest(userId: number, teamId: number, path: strin
       const requestUrl = `${API_BASE}/${encodeURIComponent(cloudId)}${jiraPath}`;
       try {
         const response = await fetchImpl(requestUrl, { ...init, headers: requestHeaders(`Bearer ${token}`) });
-        if (!response.ok) console.warn("[Jira API] Scoped request failed", { url: requestUrl, status: response.status });
+        if (response.status === 401 || response.status === 403) console.error("[Jira] URL falhou:", requestUrl);
+        else if (!response.ok) console.warn("[Jira API] Scoped request failed", { url: requestUrl, status: response.status });
         return response;
       } catch (error) {
         console.error("[Jira API] Scoped request could not reach gateway", { url: requestUrl, message: error instanceof Error ? error.message : "Unknown network error" });
