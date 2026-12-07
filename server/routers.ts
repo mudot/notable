@@ -19,6 +19,8 @@ import { addTeamTaskComment, createTeamPoll, listTeamFeed, listTeamPolls, listTe
 import { listNotifications, listTeamActivity, markAllNotificationsRead, markNotificationRead } from "./teamActivityService";
 import { createTeamSubtask, deleteTeamSubtask, listTeamSubtasks, updateTeamSubtask } from "./teamSubtaskService";
 import { confirmTeamAttachment, createTeamAttachmentUpload, deleteTeamAttachment, listTeamAttachments } from "./teamAttachmentService";
+import { installTeamExtension, listTeamExtensions, uninstallTeamExtension } from "./teamExtensionService";
+import { getTeamTimerState, pauseTeamTimer, startTeamTimer } from "./teamTimeTrackingService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -154,6 +156,16 @@ export const appRouter = router({
       .query(({ ctx, input }) => listTeamMembers(ctx.user.id, input.teamId)),
     removeMember: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), userId: z.number().int().positive().optional() }))
       .mutation(({ ctx, input }) => removeTeamMember(ctx.user.id, input.teamId, input.userId)),
+    extensions: router({
+      list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => listTeamExtensions(ctx.user.id, input.teamId)),
+      install: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), extensionId: z.enum(["productivity-dashboard", "time-tracking"]) })).mutation(({ ctx, input }) => installTeamExtension(ctx.user.id, input.teamId, input.extensionId)),
+      uninstall: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), extensionId: z.enum(["productivity-dashboard", "time-tracking"]) })).mutation(({ ctx, input }) => uninstallTeamExtension(ctx.user.id, input.teamId, input.extensionId)),
+    }),
+    timeTracking: router({
+      state: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => getTeamTimerState(ctx.user.id, input.teamId)),
+      start: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive() })).mutation(({ ctx, input }) => startTeamTimer(ctx.user.id, input.teamId, input.taskId)),
+      pause: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).mutation(({ ctx, input }) => pauseTeamTimer(ctx.user.id, input.teamId)),
+    }),
     activity: router({
       list: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => listTeamActivity(ctx.user.id, input.teamId)),
     }),

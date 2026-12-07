@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { appRouter } from "./routers";
 import { createPgliteTestDb } from "./testDb";
 import { closeDbForTests } from "./db";
-import { teamMembers, teamTasks, tasks, users } from "../drizzle/schema";
+import { teamExtensions, teamMembers, teamTasks, teamTimeSessions, tasks, users } from "../drizzle/schema";
 import type { TrpcContext } from "./_core/context";
 
 describe("Permissões de Grupos (tRPC + PGlite)", () => {
@@ -102,5 +102,45 @@ describe("Permissões de Grupos (tRPC + PGlite)", () => {
     expect(copy).toMatchObject({ teamId: group.id, title: personal.title, description: personal.description, priority: "high", status: "in_progress", dueDate: personal.dueAt, assigneeId: owner.id, createdById: owner.id });
     expect(await callerFor(owner).task.list()).toEqual([expect.objectContaining({ id: personal.id, title: personal.title, description: "Levar pauta", priority: "high", status: "in_progress" })]);
     await expect(callerFor(owner).team.tasks.sharePersonal({ teamId: group.id, taskId: 999999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("permite listar extensões a membros, mas somente owner/admin pode instalar ou remover as allowlisted", async () => {
+    const owner = await addPerson("extensions-owner");
+    const admin = await addPerson("extensions-admin");
+    const member = await addPerson("extensions-member");
+    const outsider = await addPerson("extensions-outsider");
+    const group = await callerFor(owner).team.create({ name: "Extensões" });
+    await db.insert(teamMembers).values([{ teamId: group.id, userId: admin.id, role: "admin" }, { teamId: group.id, userId: member.id, role: "member" }]);
+
+    await expect(callerFor(member).team.extensions.list({ teamId: group.id })).resolves.toEqual([]);
+    await expect(callerFor(member).team.extensions.install({ teamId: group.id, extensionId: "time-tracking" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(callerFor(outsider).team.extensions.list({ teamId: group.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(callerFor(owner).team.extensions.install({ teamId: group.id, extensionId: "unknown-extension" as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(callerFor(admin).team.extensions.install({ teamId: group.id, extensionId: "productivity-dashboard" })).resolves.toMatchObject({ extensionId: "productivity-dashboard", isEnabled: true });
+    await expect(callerFor(member).team.extensions.list({ teamId: group.id })).resolves.toEqual([expect.objectContaining({ extensionId: "productivity-dashboard", isEnabled: true })]);
+    await expect(callerFor(member).team.extensions.uninstall({ teamId: group.id, extensionId: "productivity-dashboard" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(callerFor(owner).team.extensions.uninstall({ teamId: group.id, extensionId: "productivity-dashboard" })).resolves.toEqual({ success: true });
+    expect(await db.select({ id: teamExtensions.id }).from(teamExtensions).limit(10)).toEqual([]);
+  });
+
+  it("mantém no máximo um timer ativo por usuário e alterna a sessão ao iniciar outra tarefa", async () => {
+    const owner = await addPerson("timer-owner");
+    const group = await callerFor(owner).team.create({ name: "Timer exclusivo" });
+    const first = await callerFor(owner).team.tasks.create({ teamId: group.id, title: "Primeira tarefa" });
+    const second = await callerFor(owner).team.tasks.create({ teamId: group.id, title: "Segunda tarefa" });
+
+    const firstStart = await callerFor(owner).team.timeTracking.start({ teamId: group.id, taskId: first.id });
+    expect(firstStart.alreadyRunning).toBe(false);
+    expect(await callerFor(owner).team.timeTracking.start({ teamId: group.id, taskId: first.id })).toMatchObject({ sessionId: firstStart.sessionId, alreadyRunning: true });
+    const secondStart = await callerFor(owner).team.timeTracking.start({ teamId: group.id, taskId: second.id });
+    expect(secondStart.alreadyRunning).toBe(false);
+    const state = await callerFor(owner).team.timeTracking.state({ teamId: group.id });
+    expect(state.active).toMatchObject({ id: secondStart.sessionId, taskId: second.id });
+    expect(state.recent).toHaveLength(2);
+    const rows = await db.select({ id: teamTimeSessions.id, taskId: teamTimeSessions.taskId, endedAt: teamTimeSessions.endedAt }).from(teamTimeSessions).limit(10);
+    expect(rows.find((row: { id: number }) => row.id === firstStart.sessionId)?.endedAt).toBeInstanceOf(Date);
+    expect(rows.filter((row: { endedAt: Date | null }) => row.endedAt === null)).toEqual([expect.objectContaining({ id: secondStart.sessionId, taskId: second.id })]);
+    await expect(callerFor(owner).team.timeTracking.pause({ teamId: group.id })).resolves.toMatchObject({ id: secondStart.sessionId, taskId: second.id, durationSeconds: expect.any(Number) });
+    await expect(callerFor(owner).team.timeTracking.state({ teamId: group.id })).resolves.toMatchObject({ active: null });
   });
 });

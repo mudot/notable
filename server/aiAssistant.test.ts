@@ -23,6 +23,7 @@ function makeDb(taskRows: Array<Record<string, unknown>> = [], categoryRows: Arr
   const db = {
     select: vi.fn(() => ({
       from: (table: unknown) => ({
+        innerJoin: () => ({ where: () => ({ limit: async () => [] }) }),
         where: () => ({
           orderBy: () => table === tasks
             ? { limit: async () => taskRows }
@@ -72,7 +73,7 @@ describe("assistente de tarefas via DeepSeek", () => {
     const payload = mocks.createCompletion.mock.calls[0][0];
     expect(payload.model).toBe("deepseek-flash");
     expect(payload.tool_choice).toBe("auto");
-    expect(payload.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["create_task", "update_task"]);
+    expect(payload.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["create_task", "update_task", "list_group_tasks", "create_group_task", "list_calendar_events"]);
     expect(payload.messages[0]).toMatchObject({ role: "system", content: expect.stringContaining("Responda sempre em português brasileiro") });
   });
 
@@ -92,7 +93,7 @@ describe("assistente de tarefas via DeepSeek", () => {
     mocks.createCompletion.mockResolvedValueOnce(completion("Vou criar.", [createToolCall({ title: "Ligar para Ana", description: null, dueAt: null, priority: "high", categoryId: null })]));
     const result = await chatWithTaskAssistant(17, { message: "Crie uma tarefa para ligar para Ana" });
     expect(insertValues).toHaveBeenCalledWith(expect.objectContaining({ userId: 17, title: "Ligar para Ana", priority: "high", status: "todo" }));
-    expect(result).toEqual({ reply: "Vou criar.\n\nTarefa criada: “Ligar para Ana” (ID 83).", actions: ["Tarefa criada: “Ligar para Ana” (ID 83)."] });
+    expect(result).toEqual({ reply: "Tudo certo.\n\nTarefa criada: “Ligar para Ana” (ID 83).", actions: ["Tarefa criada: “Ligar para Ana” (ID 83)."] });
   });
 
   it("retorna erro claro sem criar cliente quando DEEPSEEK_API_KEY não está configurada", async () => {

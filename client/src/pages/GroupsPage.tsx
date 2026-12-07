@@ -1,9 +1,11 @@
-import { useState } from "react";
-import { Activity, ArrowLeft, CalendarDays, Check, ChevronRight, Clock3, Crown, Download, FileText, LoaderCircle, MessageCircle, MessageSquareText, Paperclip, Plus, Send, Shield, Trash2, UserPlus, UsersRound, Vote, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Activity, ArrowLeft, BarChart3, CalendarDays, Check, ChevronRight, Clock3, Crown, Download, FileText, LoaderCircle, MessageCircle, MessageSquareText, Paperclip, Pause, Play, Plus, Puzzle, Send, Shield, Timer, Trash2, UserPlus, UsersRound, Vote, X } from "lucide-react";
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "../../../server/routers";
+import { TEAM_EXTENSION_CATALOG, isTeamExtensionId, type TeamExtensionId } from "../../../shared/teamExtensions";
 
 type Outputs = inferRouterOutputs<AppRouter>;
 type Group = Outputs["team"]["list"][number];
@@ -12,7 +14,7 @@ type TeamTask = Outputs["team"]["tasks"]["list"][number];
 type TeamPoll = Outputs["team"]["polls"]["list"][number];
 type FeedPost = Outputs["team"]["feed"]["list"][number];
 type TeamSubtask = Outputs["team"]["subtasks"]["list"][number];
-type GroupTab = "members" | "tasks" | "polls" | "wall" | "activities";
+type GroupTab = "members" | "tasks" | "polls" | "wall" | "activities" | "extensions" | "productivity-dashboard" | "time-tracking";
 
 const roleLabel: Record<Group["role"], string> = { owner: "Dono", admin: "Admin", member: "Membro" };
 const tabItems: { id: GroupTab; label: string; icon: typeof UsersRound }[] = [
@@ -31,11 +33,14 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
   const utils = trpc.useUtils();
   const groupsQuery = trpc.team.list.useQuery(undefined, { retry: false });
   const membersQuery = trpc.team.members.useQuery({ teamId: teamId ?? 0 }, { enabled: teamId !== null, retry: false });
+  const extensionsQuery = trpc.team.extensions.list.useQuery({ teamId: teamId ?? 0 }, { enabled: teamId !== null, retry: false });
   const [createOpen, setCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [activeTab, setActiveTab] = useState<GroupTab>("tasks");
+  const installExtension = trpc.team.extensions.install.useMutation({ onSuccess: async () => { if (teamId !== null) await extensionsQuery.refetch(); toast.success("Extensão ativada para este grupo."); }, onError: error => toast.error(error.message) });
+  const uninstallExtension = trpc.team.extensions.uninstall.useMutation({ onSuccess: async () => { if (teamId !== null) await extensionsQuery.refetch(); setActiveTab("tasks"); toast.success("Extensão removida do grupo."); }, onError: error => toast.error(error.message) });
 
   const createGroup = trpc.team.create.useMutation({
     onSuccess: async group => {
@@ -74,6 +79,10 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
   const members = membersQuery.data ?? [];
   const canManage = group?.role === "owner" || group?.role === "admin";
   const canRemoveOthers = group?.role === "owner";
+  const enabledExtensionIds = (extensionsQuery.data ?? []).map(item => item.extensionId).filter(isTeamExtensionId);
+  const extensionTabs = enabledExtensionIds.map(id => ({ id, label: TEAM_EXTENSION_CATALOG[id].tabLabel, icon: id === "productivity-dashboard" ? BarChart3 : Timer }));
+  const tabs = [...tabItems, ...extensionTabs, { id: "extensions" as const, label: "Extensões", icon: Puzzle }];
+  const currentTab = (activeTab !== "extensions" && ![...tabItems.map(item => item.id), ...enabledExtensionIds].includes(activeTab)) ? "tasks" : activeTab;
 
   if (teamId === null) {
     return <>
@@ -112,12 +121,15 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
       </div>
     </div>
 
-    <div className="group-tabs" role="tablist" aria-label="Seções do grupo">{tabItems.map(tab => { const Icon = tab.icon; return <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} className={`group-tab ${activeTab === tab.id ? "selected" : ""}`} onClick={() => setActiveTab(tab.id)}><Icon size={20} aria-hidden="true"/>{tab.label}</button>; })}</div>
+    <div className="group-tabs" role="tablist" aria-label="Seções do grupo">{tabs.map(tab => { const Icon = tab.icon; return <button key={tab.id} type="button" role="tab" aria-selected={currentTab === tab.id} className={`group-tab ${currentTab === tab.id ? "selected" : ""}`} onClick={() => setActiveTab(tab.id)}><Icon size={20} aria-hidden="true"/>{tab.label}</button>; })}</div>
 
-    {activeTab === "tasks" ? <GroupTasksPanel teamId={group.id} members={members}/>
-      : activeTab === "wall" ? <GroupFeedPanel teamId={group.id}/>
-      : activeTab === "polls" ? <GroupPollsPanel teamId={group.id}/>
-      : activeTab === "activities" ? <GroupActivityPanel teamId={group.id}/>
+    {currentTab === "tasks" ? <GroupTasksPanel teamId={group.id} members={members} enableTimeTracking={enabledExtensionIds.includes("time-tracking")}/>
+      : currentTab === "wall" ? <GroupFeedPanel teamId={group.id}/>
+      : currentTab === "polls" ? <GroupPollsPanel teamId={group.id}/>
+      : currentTab === "activities" ? <GroupActivityPanel teamId={group.id}/>
+      : currentTab === "productivity-dashboard" ? <GroupProductivityDashboard teamId={group.id}/>
+      : currentTab === "time-tracking" ? <GroupTimeTrackingPanel teamId={group.id}/>
+      : currentTab === "extensions" ? <GroupExtensionsPanel canManage={Boolean(canManage)} installedIds={enabledExtensionIds} busy={installExtension.isPending || uninstallExtension.isPending} onInstall={(extensionId: TeamExtensionId) => installExtension.mutate({ teamId: group.id, extensionId })} onUninstall={(extensionId: TeamExtensionId) => uninstallExtension.mutate({ teamId: group.id, extensionId })}/>
       : <section className="group-members-panel" aria-labelledby="group-members-title">
       <div className="group-section-heading"><div><h2 id="group-members-title">Membros</h2><p>As pessoas que fazem parte deste grupo.</p></div><span className="group-member-count">{members.length}</span></div>
       {membersQuery.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando membros…</div>
@@ -130,9 +142,19 @@ export default function GroupsPage({ teamId, onOpenTeam, onBack }: {
   </>;
 }
 
-function GroupTasksPanel({ teamId, members }: { teamId: number; members: Member[] }) {
+function GroupTasksPanel({ teamId, members, enableTimeTracking }: { teamId: number; members: Member[]; enableTimeTracking: boolean }) {
   const utils = trpc.useUtils();
   const query = trpc.team.tasks.list.useQuery({ teamId }, { retry: false });
+  const timerState = trpc.team.timeTracking.state.useQuery({ teamId }, { enabled: enableTimeTracking, refetchInterval: enableTimeTracking ? 15_000 : false, retry: false });
+  const [clockNow, setClockNow] = useState(Date.now());
+  useEffect(() => {
+    if (!timerState.data?.active) return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [timerState.data?.active?.id]);
+  const refreshTimer = async () => { await utils.team.timeTracking.state.invalidate(); };
+  const startTimer = trpc.team.timeTracking.start.useMutation({ onSuccess: refreshTimer, onError: error => toast.error(error.message) });
+  const pauseTimer = trpc.team.timeTracking.pause.useMutation({ onSuccess: refreshTimer, onError: error => toast.error(error.message) });
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -167,6 +189,7 @@ function GroupTasksPanel({ teamId, members }: { teamId: number; members: Member[
               <select aria-label={`Status de ${task.title}`} value={task.status} onChange={event => update.mutate({ teamId, id: task.id, status: event.target.value as TeamTask["status"] })}>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
               <select aria-label={`Prioridade de ${task.title}`} value={task.priority} onChange={event => update.mutate({ teamId, id: task.id, priority: event.target.value as TeamTask["priority"] })}>{Object.entries(priorities).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
               <select aria-label={`Responsável por ${task.title}`} value={task.assigneeId ?? ""} onChange={event => update.mutate({ teamId, id: task.id, assigneeId: event.target.value ? Number(event.target.value) : null })}><option value="">Sem responsável</option>{members.map(member => <option key={member.userId} value={member.userId}>{member.name || member.email || "Membro"}</option>)}</select>
+              {enableTimeTracking && <button type="button" className={`group-timer-button ${timerState.data?.active?.taskId === task.id ? "running" : ""}`} aria-label={`${timerState.data?.active?.taskId === task.id ? "Pausar" : "Iniciar cronômetro em"} ${task.title}`} disabled={startTimer.isPending || pauseTimer.isPending} onClick={() => timerState.data?.active?.taskId === task.id ? pauseTimer.mutate({ teamId }) : startTimer.mutate({ teamId, taskId: task.id })}>{timerState.data?.active?.taskId === task.id ? <Pause size={14}/> : <Play size={14}/>}<span>{timerState.data?.active?.taskId === task.id ? formatElapsed(timerState.data.active.startedAt, clockNow) : "Iniciar"}</span></button>}
               <button type="button" className="group-comment-trigger" aria-label={`Comentários de ${task.title}`} onClick={() => setCommentsTask(task)}><MessageCircle size={15}/><span>Comentários</span></button>
               <button type="button" className="group-comment-trigger" aria-label={`Subtarefas e anexos de ${task.title}`} onClick={() => setDetailsTask(detailsTask?.id === task.id ? null : task)}><Check size={15}/><span>Detalhes</span></button>
               <button className="icon-button danger-icon" aria-label={`Excluir ${task.title}`} disabled={remove.isPending} onClick={() => { if (window.confirm(`Excluir “${task.title}” do grupo?`)) remove.mutate({ teamId, id: task.id }); }}><Trash2 size={15}/></button>
@@ -370,4 +393,68 @@ function MemberRow({ member, canRemove, onRemove, removing }: {
   const RoleIcon = member.role === "owner" ? Crown : member.role === "admin" ? Shield : UsersRound;
   const displayName = member.name?.trim() || member.email || "Usuário";
   return <article className="group-member-row"><div className="group-member-avatar">{displayName.slice(0, 1).toLocaleUpperCase("pt-BR")}</div><div className="group-member-info"><b>{displayName}</b><small>{member.email || "E-mail não informado"}</small></div><span className={`group-role-tag group-role-${member.role}`}><RoleIcon size={12}/>{roleLabel[member.role]}</span>{canRemove && <button type="button" className="icon-button danger-icon group-remove-member" aria-label={`Remover ${displayName} do grupo`} onClick={onRemove} disabled={removing}>{removing ? <LoaderCircle className="spin-icon" size={15}/> : <Trash2 size={15}/>}</button>}</article>;
+}
+
+function formatElapsed(startedAt: Date | string, now = Date.now()) {
+  const start = startedAt instanceof Date ? startedAt.getTime() : Date.parse(startedAt);
+  const seconds = Number.isFinite(start) ? Math.max(0, Math.floor((now - start) / 1000)) : 0;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+}
+
+function GroupProductivityDashboard({ teamId }: { teamId: number }) {
+  const query = trpc.team.tasks.list.useQuery({ teamId }, { retry: false });
+  const tasks = query.data ?? [];
+  const chartData = [
+    { name: "A fazer", status: "todo", total: tasks.filter(task => task.status === "todo").length, color: "#8b83cf" },
+    { name: "Em andamento", status: "in_progress", total: tasks.filter(task => task.status === "in_progress").length, color: "#e6a23c" },
+    { name: "Concluídas", status: "done", total: tasks.filter(task => task.status === "done").length, color: "#47a889" },
+  ];
+  return <section className="group-extension-panel productivity-panel" role="tabpanel" aria-label="Dashboard de produtividade">
+    <div className="group-section-heading"><div><h2>Produtividade do grupo</h2><p>Distribuição das tarefas por status, atualizada com as tarefas compartilhadas.</p></div><BarChart3 size={20}/></div>
+    {query.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando indicadores…</div>
+      : query.isError ? <div className="group-inline-error" role="alert">{query.error.message} <button className="button-quiet" onClick={() => void query.refetch()}>Tentar novamente</button></div>
+        : <><div className="productivity-summary">{chartData.map(item => <article className={`productivity-stat status-${item.status}`} key={item.status}><span>{item.name}</span><strong>{item.total}</strong></article>)}<article className="productivity-stat productivity-total"><span>Total</span><strong>{tasks.length}</strong></article></div>
+          {tasks.length ? <div className="productivity-chart" role="img" aria-label="Gráfico de tarefas por status"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData} margin={{ top: 12, right: 16, left: -18, bottom: 4 }}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="name" tick={{ fontSize: 11 }}/><YAxis allowDecimals={false} tick={{ fontSize: 10 }}/><Tooltip formatter={(value: number) => [value, "Tarefas"]}/><Bar dataKey="total" name="Tarefas" radius={[6, 6, 0, 0]}>{chartData.map(item => <Cell key={item.status} fill={item.color}/>)}</Bar></BarChart></ResponsiveContainer></div>
+            : <div className="team-feed-empty"><BarChart3 size={20}/><h3>Sem tarefas para analisar</h3><p>Quando o grupo criar tarefas, a distribuição por status aparecerá aqui.</p></div>}</>}
+  </section>;
+}
+
+function GroupTimeTrackingPanel({ teamId }: { teamId: number }) {
+  const utils = trpc.useUtils();
+  const query = trpc.team.timeTracking.state.useQuery({ teamId }, { retry: false, refetchInterval: 15_000 });
+  const tasksQuery = trpc.team.tasks.list.useQuery({ teamId }, { retry: false });
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!query.data?.active) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [query.data?.active?.id]);
+  const refresh = async () => { await utils.team.timeTracking.state.invalidate({ teamId }); };
+  const start = trpc.team.timeTracking.start.useMutation({ onSuccess: refresh, onError: error => toast.error(error.message) });
+  const pause = trpc.team.timeTracking.pause.useMutation({ onSuccess: refresh, onError: error => toast.error(error.message) });
+  const activeTask = tasksQuery.data?.find(task => task.id === query.data?.active?.taskId);
+  return <section className="group-extension-panel time-tracking-panel" role="tabpanel" aria-label="Controle de tempo">
+    <div className="group-section-heading"><div><h2>Controle de tempo</h2><p>Acompanhe o tempo registrado por você nas tarefas deste grupo.</p></div><Timer size={20}/></div>
+    {query.isLoading || tasksQuery.isLoading ? <div className="groups-loading" role="status"><LoaderCircle size={17}/>Carregando sessões…</div>
+      : query.isError || tasksQuery.isError ? <div className="group-inline-error" role="alert">{query.error?.message ?? tasksQuery.error?.message} <button className="button-quiet" onClick={() => { void query.refetch(); void tasksQuery.refetch(); }}>Tentar novamente</button></div>
+        : <><article className={`timer-current ${query.data?.active ? "is-running" : ""}`}><div className="timer-current-icon"><Timer size={21}/></div><div className="timer-current-copy"><span>{query.data?.active ? "CRONÔMETRO EM ANDAMENTO" : "NENHUM CRONÔMETRO ATIVO"}</span><strong>{activeTask?.title ?? (query.data?.active ? "Tarefa do grupo" : "Pronto para começar")}</strong>{query.data?.active && <time>{formatElapsed(query.data.active.startedAt, now)}</time>}</div>
+            {query.data?.active ? <button type="button" className="button-secondary timer-control" disabled={pause.isPending} onClick={() => pause.mutate({ teamId })}><Pause size={16}/>{pause.isPending ? "Pausando…" : "Pausar"}</button>
+              : <label className="timer-start-control"><span className="sr-only">Escolher tarefa para iniciar</span><select aria-label="Tarefa para iniciar o cronômetro" value="" onChange={event => { const taskId = Number(event.target.value); if (taskId) start.mutate({ teamId, taskId }); }} disabled={start.isPending || !tasksQuery.data?.length}><option value="">{start.isPending ? "Iniciando…" : "Escolha uma tarefa"}</option>{tasksQuery.data?.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}</select><Play size={15}/></label>}</article>
+          <div className="timer-history-heading"><h3>Sessões recentes</h3><span>{query.data?.recent.length ?? 0}</span></div>
+          {query.data?.recent.length ? <div className="timer-history-list">{query.data.recent.map(session => { const startDate = new Date(session.startedAt); const endDate = session.endedAt ? new Date(session.endedAt) : new Date(now); const duration = Math.max(0, Math.floor((endDate.getTime() - startDate.getTime()) / 1000)); return <article className="timer-history-row" key={session.id}><span className={`timer-history-dot ${session.endedAt ? "paused" : "running"}`}/><div><strong>{session.taskTitle}</strong><time dateTime={startDate.toISOString()}>{Number.isNaN(startDate.getTime()) ? "Data indisponível" : startDate.toLocaleString("pt-BR", { dateStyle: "medium", timeStyle: "short" })}</time></div><b>{formatElapsed(new Date(startDate.getTime() - duration * 1000), new Date(startDate.getTime()).getTime() + duration * 1000)}</b></article>; })}</div>
+            : <div className="team-feed-empty"><Clock3 size={20}/><h3>Nenhuma sessão registrada</h3><p>Inicie o cronômetro em uma tarefa para registrar sua primeira sessão.</p></div>}</>}
+  </section>;
+}
+
+function GroupExtensionsPanel({ canManage, installedIds, busy, onInstall, onUninstall }: {
+  canManage: boolean; installedIds: TeamExtensionId[]; busy: boolean;
+  onInstall: (extensionId: TeamExtensionId) => void; onUninstall: (extensionId: TeamExtensionId) => void;
+}) {
+  return <section className="group-extension-panel" role="tabpanel" aria-label="Extensões do grupo"><div className="group-section-heading"><div><h2>Extensões do grupo</h2><p>Ative recursos adicionais para organizar melhor o trabalho em conjunto.</p></div><Puzzle size={20}/></div>
+    {!canManage && <p className="extension-permission-note"><Shield size={15}/>Somente o dono ou um admin pode ativar ou remover extensões. Você ainda pode usar as extensões já ativadas.</p>}
+    <div className="extension-catalog">{(Object.keys(TEAM_EXTENSION_CATALOG) as TeamExtensionId[]).map(id => { const item = TEAM_EXTENSION_CATALOG[id]; const installed = installedIds.includes(id); const Icon = id === "productivity-dashboard" ? BarChart3 : Timer; return <article className={`extension-card ${installed ? "installed" : ""}`} key={id}><span className="extension-card-icon"><Icon size={19}/></span><div className="extension-card-copy"><h3>{item.title}</h3><p>{item.description}</p>{installed && <span className="extension-installed"><Check size={13}/>Ativada neste grupo</span>}</div><button type="button" className={installed ? "button-secondary" : "button-primary"} disabled={!canManage || busy} onClick={() => installed ? onUninstall(id) : onInstall(id)}>{installed ? "Remover" : "Ativar"}</button></article>; })}</div>
+  </section>;
 }
