@@ -20,10 +20,12 @@ type View = "today" | "tasks" | "categories" | "settings" | "overdue" | "week" |
 const ScannerPage = lazy(() => import("@/pages/ScannerPage"));
 const GroupsPage = lazy(() => import("@/pages/GroupsPage"));
 const routeViews: View[] = ["today", "tasks", "categories", "settings", "overdue", "week", "priority", "kanban", "calendar", "scanner"];
+const pathViews: Record<string, View> = { "/": "today", "/today": "today", "/tasks": "tasks", "/categories": "categories", "/settings": "settings", "/overdue": "overdue", "/week": "week", "/priority": "priority", "/kanban": "kanban", "/calendar": "calendar", "/scanner": "scanner" };
 function getRouteView(): View {
-  if (window.location.pathname === "/scanner") return "scanner";
+  if (/^\/groups(?:\/\d+)?\/?$/.test(window.location.pathname)) return "today";
   const requested = new URLSearchParams(window.location.search).get("view");
-  return requested && routeViews.includes(requested as View) ? requested as View : "today";
+  if (requested && routeViews.includes(requested as View)) return requested as View;
+  return pathViews[window.location.pathname] ?? "today";
 }
 const priorityLabel = { low: "Baixa", medium: "Média", high: "Alta", urgent: "Urgente" };
 const dayStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -107,7 +109,7 @@ export default function Home() {
   const refresh = () => { void utils.task.list.invalidate(); void utils.category.list.invalidate(); };
   const createTask = trpc.task.create.useMutation({ onError: error => toast.error(error.message) });
   const createInitialSubtasks = trpc.subtask.createMany.useMutation({ onError: error => toast.error(error.message) });
-  const createMany = trpc.task.createMany.useMutation({ onSuccess: result => { refresh(); setBulkOpen(false); setBatchAdded(result.count); setView("today"); setFilterGroup("Tudo"); toast.success(`${result.count} tarefas adicionadas.`); }, onError: error => toast.error(error.message) });
+  const createMany = trpc.task.createMany.useMutation({ onSuccess: result => { refresh(); setBulkOpen(false); setBatchAdded(result.count); setLocation("/"); setView("today"); setFilterGroup("Tudo"); toast.success(`${result.count} tarefas adicionadas.`); }, onError: error => toast.error(error.message) });
   const updateTask = trpc.task.update.useMutation({ onSuccess: () => { refresh(); setEditing(undefined); toast.success("Alterações salvas."); }, onError: error => toast.error(error.message) });
   const deleteTask = trpc.task.delete.useMutation({ onSuccess: () => { refresh(); setEditing(undefined); toast.success("Tarefa excluída."); }, onError: error => toast.error(error.message) });
   const setStatus = trpc.task.setStatus.useMutation({ onSuccess: result => { void utils.task.list.invalidate(); if (result.nextCreated) toast.success("Tarefa concluída. A próxima ocorrência já está na sua lista."); }, onError: error => toast.error(error.message) });
@@ -292,8 +294,7 @@ export default function Home() {
     else toast.error("Permissão não concedida. Você ainda verá os lembretes no app.");
   };
   const navTo = (next: View) => {
-    if (next === "scanner") setLocation("/scanner");
-    else if (window.location.pathname === "/scanner") setLocation(next === "today" ? "/" : `/?view=${encodeURIComponent(next)}`);
+    setLocation(next === "today" ? "/" : `/${next}`);
     setView(next); setFilterGroup(next === "today" ? "Hoje" : "Tudo"); setSortMode(next === "priority" ? "priority" : "date"); setMobileNav(false);
   };
   const groups = view === "today" ? ["Hoje", "Atrasadas", "Amanhã", "Esta semana", "Depois", "Tudo"] : ["Tudo", "Hoje", "Amanhã", "Esta semana", "Atrasadas", "Depois", "Concluídas"];
