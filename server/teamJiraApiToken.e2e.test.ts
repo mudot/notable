@@ -3,7 +3,7 @@ import { appRouter } from "./routers";
 import { createPgliteTestDb } from "./testDb";
 import { closeDbForTests } from "./db";
 import { teamJiraConnections, users } from "../drizzle/schema";
-import { decryptTeamJiraSecret } from "./teamJiraService";
+import { decryptTeamJiraSecret, registerTeamJiraOAuthRoute } from "./teamJiraService";
 import type { TrpcContext } from "./_core/context";
 
 const actors: { id: number; openId: string; email: string; name: string }[] = [];
@@ -166,5 +166,40 @@ describe("Jira API Token connection (PGlite + mocked Atlassian)", () => {
     const [saved] = await db.select().from(teamJiraConnections).where((await import("drizzle-orm")).eq(teamJiraConnections.teamId, group.id));
     expect(saved).toMatchObject({ authMethod: "api_token", apiTokenType: "scoped", clientId: "", cloudId: "scoped-cloud-456" });
     expect(saved.clientSecretCiphertext).not.toContain(token);
+  });
+
+  it("completes OAuth 3LO, persists the accessible Cloud ID, and calls JSM through the gateway", async () => {
+    const [person] = await db.insert(users).values({ openId: `jira-oauth-${process.pid}`, name: "OAuth Owner", email: `oauth-${process.pid}@example.test` }).returning({ id: users.id, openId: users.openId, email: users.email, name: users.name });
+    actors.push(person);
+    const group = await caller(person).team.create({ name: "Jira OAuth JSM" });
+    const requiredScopes = ["read:jira-work", "write:jira-work", "read:servicedesk-request", "write:servicedesk-request", "manage:servicedesk-customer", "offline_access"];
+    const authorization = await caller(person).team.jira.connect({ teamId: group.id, clientId: "oauth-client-123", clientSecret: "oauth-client-secret" });
+    const authorizationUrl = new URL(authorization.url);
+    const state = authorizationUrl.searchParams.get("state");
+    expect(authorizationUrl.searchParams.get("scope")?.split(" ")).toEqual(requiredScopes);
+    expect(state).toBeTruthy();
+
+    let handler: ((req: any, res: any) => Promise<void>) | undefined;
+    registerTeamJiraOAuthRoute({ get: (_path: string, callback: (req: any, res: any) => Promise<void>) => { handler = callback; } } as any);
+    const replies = [
+      new Response(JSON.stringify({ access_token: "oauth-access-token", refresh_token: "oauth-refresh-token", expires_in: 3600, scope: requiredScopes.join(" ") }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify([{ id: "oauth-cloud-789", name: "OAuth Test Site", url: "https://oauth-test.atlassian.net", scopes: requiredScopes }]), { status: 200, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify({ values: [{ issueId: "oauth-issue-1", issueKey: "HELP-1", summary: "JSM through OAuth" }], isLast: true }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    ];
+    const mockFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => replies.shift() ?? new Response("unexpected", { status: 500 }));
+    vi.stubGlobal("fetch", mockFetch);
+    const redirect = vi.fn();
+    await handler!({ query: { code: "oauth-code", state } }, { redirect });
+
+    expect(redirect).toHaveBeenCalledWith(302, "/?jira=connected");
+    const [saved] = await db.select().from(teamJiraConnections).where((await import("drizzle-orm")).eq(teamJiraConnections.teamId, group.id));
+    expect(saved).toMatchObject({ authMethod: "oauth", cloudId: "oauth-cloud-789", siteName: "OAuth Test Site", siteUrl: "https://oauth-test.atlassian.net", scope: requiredScopes.join(" ") });
+    expect(saved.accessTokenCiphertext).not.toContain("oauth-access-token");
+    expect(decryptTeamJiraSecret(saved.accessTokenCiphertext)).toBe("oauth-access-token");
+
+    const result = await caller(person).team.jira.issues({ teamId: group.id });
+    expect(result.issues).toMatchObject([{ key: "HELP-1", summary: "JSM through OAuth" }]);
+    expect(String(mockFetch.mock.calls[2]![0])).toBe("https://api.atlassian.com/ex/jira/oauth-cloud-789/rest/servicedeskapi/request?requestStatus=OPEN_REQUESTS&limit=50&start=0");
+    expect((mockFetch.mock.calls[2]![1] as RequestInit).headers).toMatchObject({ Authorization: "Bearer oauth-access-token", "User-Agent": "NotableTasks/1.0" });
   });
 });

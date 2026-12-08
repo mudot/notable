@@ -27,7 +27,7 @@ describe("Team Jira OAuth helpers", () => {
     expect(url.searchParams.get("redirect_uri")).toBe("https://notable-tasks.onrender.com/api/auth/jira/callback");
     expect(url.searchParams.get("response_type")).toBe("code");
     expect(url.searchParams.get("prompt")).toBe("consent");
-    expect(url.searchParams.get("scope")?.split(" ")).toEqual(["read:jira-work", "write:jira-work", "offline_access"]);
+    expect(url.searchParams.get("scope")?.split(" ")).toEqual(["read:jira-work", "write:jira-work", "read:servicedesk-request", "write:servicedesk-request", "manage:servicedesk-customer", "offline_access"]);
     expect(url.searchParams.get("state")).toBe("signed-state");
   });
 
