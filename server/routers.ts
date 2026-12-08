@@ -23,7 +23,7 @@ import { installTeamExtension, listTeamExtensions, uninstallTeamExtension } from
 import { getTeamTimerState, pauseTeamTimer, startTeamTimer } from "./teamTimeTrackingService";
 import { configureTeamUrgentWebhook, teamUrgentWebhookConfigured } from "./teamWebhookService";
 import { beginTeamJiraAuthorization, connectTeamJiraWithApiToken, createJiraIssueFromTeamTask, disconnectTeamJira, getTeamJiraStatus, importTeamJiraIssue, listTeamJiraIssues, listServiceDeskRequests, syncServiceDeskUpdates } from "./teamJiraService";
-import { fetchJsmRequestsViaBrowser } from "./teamJiraBrowserService";
+import { getJsmBrowserLoginStatus, startJsmBrowserLogin } from "./teamJiraBrowserService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -176,7 +176,8 @@ export const appRouter = router({
       issues: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), jql: z.string().max(500).optional() })).query(({ ctx, input }) => listTeamJiraIssues(ctx.user.id, input.teamId, input.jql)),
       listRequests: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).query(({ ctx, input }) => listServiceDeskRequests(ctx.user.id,input.teamId)),
       syncRequests: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).mutation(({ ctx, input }) => syncServiceDeskUpdates(ctx.user.id,input.teamId)),
-      fetchRequestsViaBrowser: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), email: z.string().trim().email().max(320), password: z.string().min(1).max(2048), jiraUrl: z.string().trim().url().max(512) })).mutation(({ ctx, input }) => fetchJsmRequestsViaBrowser(ctx.user.id, input.teamId, input.email, input.password, input.jiraUrl)),
+      startBrowserLogin: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), email: z.string().trim().email().max(320), password: z.string().min(1).max(2048), jiraUrl: z.string().trim().url().max(512) })).mutation(({ ctx, input }) => startJsmBrowserLogin(ctx.user.id, input.teamId, input.email, input.password, input.jiraUrl)),
+      browserLoginStatus: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), sessionId: z.string().uuid() })).query(({ ctx, input }) => getJsmBrowserLoginStatus(ctx.user.id, input.teamId, input.sessionId)),
       importIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), issueKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => importTeamJiraIssue(ctx.user.id, input.teamId, input.issueKey)),
       createIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive(), projectKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => createJiraIssueFromTeamTask(ctx.user.id, input.teamId, input.taskId, input.projectKey)),
     }),

@@ -137,6 +137,22 @@ export const teamJiraServiceRequests = pgTable("team_jira_service_requests", {
   teamCreatedIdx: index("team_jira_service_requests_team_created_idx").on(table.teamId, table.requestCreatedAt),
 }));
 
+export const teamJiraBrowserSessions = pgTable("team_jira_browser_sessions", {
+  id: uuid("id").primaryKey(),
+  teamId: integer("teamId").notNull().references(() => teams.id, { onDelete: "cascade" }),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 32 }).$type<"starting" | "awaiting_approval" | "complete" | "failed" | "expired">().default("starting").notNull(),
+  challengeNumber: varchar("challengeNumber", { length: 2 }),
+  requests: jsonb("requests").$type<Array<{ issueKey: string; summary: string; status: string; reporter: string; createdAt: string }> | null>(),
+  errorMessage: varchar("errorMessage", { length: 512 }),
+  expiresAt: timestamp("expiresAt", { withTimezone: true, mode: "date" }).notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({
+  userTeamIdx: index("team_jira_browser_sessions_user_team_idx").on(table.userId, table.teamId),
+  expiryIdx: index("team_jira_browser_sessions_expiry_idx").on(table.expiresAt),
+}));
+
 export const teamTimeSessions = pgTable("team_time_sessions", {
   id: serial("id").primaryKey(),
   teamId: integer("teamId").notNull().references(() => teams.id, { onDelete: "cascade" }),
