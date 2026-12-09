@@ -136,7 +136,21 @@ export default function Home() {
     },
   });
   const setStatus = trpc.task.setStatus.useMutation({ onSuccess: result => { void utils.task.list.invalidate(); if (result.nextCreated) toast.success("Tarefa concluída. A próxima ocorrência já está na sua lista."); }, onError: error => toast.error(error.message) });
-  const moveBoardTask = trpc.taskBoard.moveTask.useMutation({ onSuccess: () => void utils.task.list.invalidate(), onError: error => toast.error(error.message) });
+  const moveBoardTask = trpc.taskBoard.moveTask.useMutation({
+    onMutate: async ({ taskId, columnId }) => {
+      await utils.task.list.cancel();
+      const previous = utils.task.list.getData();
+      const targetStatus = utils.taskBoard.list.getData()?.columns.find(column => column.id === columnId)?.status;
+      utils.task.list.setData(undefined, current => current?.map(task => task.id === taskId
+        ? { ...task, columnId, ...(targetStatus ? { status: targetStatus } : {}) }
+        : task));
+      return { previous };
+    },
+    onError: (error, _variables, context) => {
+      if (context?.previous) utils.task.list.setData(undefined, context.previous);
+      toast.error(error.message);
+    },
+  });
   const reorderBoardColumns = trpc.taskBoard.reorderColumns.useMutation({ onSuccess: () => void boardQuery.refetch(), onError: error => toast.error(error.message) });
   const addBoardColumn = trpc.taskBoard.createColumn.useMutation({ onSuccess: () => void boardQuery.refetch(), onError: error => toast.error(error.message) });
   const createCategory = trpc.category.create.useMutation({ onSuccess: () => { refresh(); setCategoryDraft({ name: "", color: "#8B7CE8" }); toast.success("Categoria criada."); }, onError: error => toast.error(error.message) });
