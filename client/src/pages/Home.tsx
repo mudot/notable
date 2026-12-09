@@ -117,7 +117,20 @@ export default function Home() {
   const createImageUpload = trpc.attachment.createUploadUrl.useMutation();
   const confirmImageUpload = trpc.attachment.confirm.useMutation();
   const updateTask = trpc.task.update.useMutation({ onSuccess: () => { refresh(); setEditing(undefined); toast.success("Alterações salvas."); }, onError: error => toast.error(error.message) });
-  const deleteTask = trpc.task.delete.useMutation({ onSuccess: () => { refresh(); setEditing(undefined); toast.success("Tarefa excluída."); }, onError: error => toast.error(error.message) });
+  const deleteTask = trpc.task.delete.useMutation({
+    onMutate: async ({ id }) => {
+      await utils.task.list.cancel();
+      const previous = utils.task.list.getData();
+      utils.task.list.setData(undefined, current => current?.filter(task => task.id !== id));
+      return { previous };
+    },
+    onSuccess: () => { refresh(); setEditing(undefined); toast.success("Tarefa excluída."); },
+    onError: (error, _variables, context) => {
+      if (context?.previous) utils.task.list.setData(undefined, context.previous);
+      else void utils.task.list.invalidate();
+      toast.error(error.message);
+    },
+  });
   const setStatus = trpc.task.setStatus.useMutation({ onSuccess: result => { void utils.task.list.invalidate(); if (result.nextCreated) toast.success("Tarefa concluída. A próxima ocorrência já está na sua lista."); }, onError: error => toast.error(error.message) });
   const moveBoardTask = trpc.taskBoard.moveTask.useMutation({ onSuccess: () => void utils.task.list.invalidate(), onError: error => toast.error(error.message) });
   const reorderBoardColumns = trpc.taskBoard.reorderColumns.useMutation({ onSuccess: () => void boardQuery.refetch(), onError: error => toast.error(error.message) });

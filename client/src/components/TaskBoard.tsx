@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { DndContext, DragEndEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { DndContext, DragEndEvent, DragOverlay, DragStartEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Columns3, GripVertical, List, Plus } from "lucide-react";
@@ -20,7 +20,7 @@ export function TaskViewToggle({ value, onChange }: { value: "list" | "kanban"; 
 
 function SortableColumn({ column, tasks, onOpen }: { column: Column; tasks: Task[]; onOpen: (task: Task) => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: `column-${column.id}`, data: { type: "column", columnId: column.id } });
-  return <section ref={setNodeRef} className="personal-board-column" style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.55 : 1, borderTopColor: column.color }}>
+  return <section ref={setNodeRef} className={`personal-board-column ${isDragging ? "is-dragging" : ""}`} style={{ transform: CSS.Transform.toString(transform), transition, borderTopColor: column.color }}>
     <header><button className="board-drag-handle" aria-label={`Reordenar ${column.name}`} {...attributes} {...listeners}><GripVertical size={15}/></button><h3>{column.name}</h3><span>{tasks.length}</span></header>
     <SortableContext items={tasks.map(task => `task-${task.id}`)} strategy={verticalListSortingStrategy}>
       <div className="personal-board-cards" data-column-id={column.id}>
@@ -32,7 +32,7 @@ function SortableColumn({ column, tasks, onOpen }: { column: Column; tasks: Task
 }
 function SortableTask({ task, columnId, onOpen }: { task: Task; columnId: number; onOpen: (task: Task) => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: `task-${task.id}`, data: { type: "task", columnId, taskId: task.id } });
-  return <article ref={setNodeRef} className="personal-board-card" style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.45 : 1 }}>
+  return <article ref={setNodeRef} className={`personal-board-card ${isDragging ? "is-dragging" : ""}`} style={{ transform: CSS.Transform.toString(transform), transition }}>
     <button type="button" className="personal-board-card-handle" aria-label={`Mover ${task.title}`} {...attributes} {...listeners}><GripVertical size={14}/></button>
     <button type="button" className="personal-board-card-title" onClick={() => onOpen(task)}>{task.title}</button>
     {task.dueAt && <small>{new Date(task.dueAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}</small>}
@@ -44,6 +44,7 @@ export function PersonalTaskBoard({ board, tasks, onMove, onReorder, onCreateCol
   onReorder: (columnIds: number[]) => void; onCreateColumn: (name: string) => void; onOpen: (task: Task) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const [activeTask, setActiveTask] = useState<Task | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const identifyColumn = (id: string, event: DragEndEvent) => {
     const overData = event.over?.data.current as { columnId?: number } | undefined;
@@ -68,10 +69,11 @@ export function PersonalTaskBoard({ board, tasks, onMove, onReorder, onCreateCol
     }
   };
   return <div className="personal-board-wrap">
-    <DndContext sensors={sensors} onDragEnd={dragEnd}>
+    <DndContext sensors={sensors} onDragStart={(event: DragStartEvent) => { const data = event.active.data.current as { type?: string; taskId?: number } | undefined; setActiveTask(data?.type === "task" ? tasks.find(item => item.id === data.taskId) ?? null : null); }} onDragEnd={event => { dragEnd(event); setActiveTask(null); }} onDragCancel={() => setActiveTask(null)}>
       <SortableContext items={board.columns.map(column => `column-${column.id}`)} strategy={verticalListSortingStrategy}>
         <div className="personal-board-columns">{board.columns.map(column => <SortableColumn key={column.id} column={column} tasks={tasks.filter(task => task.columnId === column.id)} onOpen={onOpen}/>)}</div>
       </SortableContext>
+      <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.75, 0.25, 1)" }}>{activeTask ? <article className="personal-board-card personal-board-card-overlay"><span className="personal-board-card-handle" aria-hidden="true"><GripVertical size={14}/></span><span className="personal-board-card-title">{activeTask.title}</span>{activeTask.dueAt && <small>{new Date(activeTask.dueAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}</small>}</article> : null}</DragOverlay>
     </DndContext>
     <form className="personal-board-add-column" onSubmit={event => { event.preventDefault(); const name = draft.trim(); if (name) { onCreateColumn(name); setDraft(""); } }}>
       <input aria-label="Nome da nova coluna" value={draft} maxLength={80} onChange={event => setDraft(event.target.value)} placeholder="Nome da coluna"/>
