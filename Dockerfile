@@ -12,4 +12,4 @@ ENV NODE_ENV=production
 ENV PORT=3000
 ENV DISPLAY=:99
 EXPOSE 3000
-CMD ["sh", "-c", "Xvfb :99 -screen 0 1280x800x24 -nolisten tcp & exec node dist/index.js"]
+CMD ["sh", "-c", "Xvfb :99 -screen 0 1024x768x16 -nolisten tcp & exec node dist/index.js"]

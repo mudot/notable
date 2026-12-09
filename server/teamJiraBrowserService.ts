@@ -14,8 +14,9 @@ type BrowserInteraction =
   | { type: "text"; text: string }
   | { type: "scroll"; deltaX: number; deltaY: number };
 type ActiveBrowserSession = { browser: Browser; context: BrowserContext; page: Page; teamId: number; userId: number; timeout: NodeJS.Timeout; interactionQueue: Promise<void> };
-const SCREEN_WIDTH = 1280;
-const SCREEN_HEIGHT = 800;
+const SCREEN_WIDTH = 1024;
+const SCREEN_HEIGHT = 768;
+const CHROMIUM_ARGS = ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"];
 const LOGIN_TIMEOUT_MS = 2 * 60_000;
 const SAVED_STATE_TTL_MS = 30 * 24 * 60 * 60_000;
 const SESSION_CLEANUP_AGE_MS = 24 * 60 * 60_000;
@@ -148,7 +149,7 @@ async function runBrowserLogin(sessionId: string, userId: number, teamId: number
     const savedState = await readPreviousStorageState(teamId, userId);
     if (savedState) {
       try {
-        browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+        browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
         context = await browser.newContext({ storageState: savedState, viewport: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } });
         const page = await context.newPage();
         await page.goto(`${baseUrl}${REQUESTS_PATH}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -169,7 +170,7 @@ async function runBrowserLogin(sessionId: string, userId: number, teamId: number
       context = undefined;
     }
 
-    browser = await chromium.launch({ headless: false, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+    browser = await chromium.launch({ headless: false, args: CHROMIUM_ARGS });
     context = await browser.newContext({ viewport: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } });
     const page = await context.newPage();
     await page.goto(`${baseUrl}/login`, { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -229,7 +230,7 @@ export async function getJsmBrowserLoginScreen(userId: number, teamId: number, s
   const active = activeBrowserSessions.get(sessionId);
   if (!active || active.userId !== userId || active.teamId !== teamId) throw new TRPCError({ code: "NOT_FOUND", message: "A janela de login já não está disponível. Inicie outra sessão." });
   await active.interactionQueue.catch(() => undefined);
-  const image = await active.page.screenshot({ type: "jpeg", quality: 55, timeout: 5_000 });
+  const image = await active.page.screenshot({ type: "jpeg", quality: 35, timeout: 5_000 });
   return { status: row.status, image: image.toString("base64"), errorMessage: null };
 }
 

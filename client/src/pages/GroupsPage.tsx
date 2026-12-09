@@ -4,6 +4,7 @@ import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import { trpc } from "@/lib/trpc";
+import { createRemoteBrowserTextBatcher } from "@/lib/remoteBrowserTextBatch";
 import type { AppRouter } from "../../../server/routers";
 import { TEAM_EXTENSION_CATALOG, isTeamExtensionId, type TeamExtensionId } from "../../../shared/teamExtensions";
 
@@ -17,6 +18,7 @@ type TeamSubtask = Outputs["team"]["subtasks"]["list"][number];
 type GroupTab = "members" | "tasks" | "polls" | "wall" | "activities" | "extensions" | TeamExtensionId;
 
 const roleLabel: Record<Group["role"], string> = { owner: "Dono", admin: "Admin", member: "Membro" };
+const REMOTE_SCREEN_REFRESH_MS = 900;
 const tabItems: { id: GroupTab; label: string; icon: typeof UsersRound }[] = [
   { id: "tasks", label: "Tarefas", icon: Check },
   { id: "polls", label: "Enquetes", icon: Vote },
@@ -518,13 +520,24 @@ function TeamJiraBrowserLogin({ teamId, jiraUrl }: { teamId: number; jiraUrl: st
   const remoteScreen = trpc.team.jira.browserLoginScreen.useQuery({ teamId, sessionId: sessionId ?? "00000000-0000-0000-0000-000000000000" }, {
     enabled: Boolean(sessionId && status.data?.status === "awaiting_login"),
     retry: false,
-    refetchInterval: 900,
+    refetchInterval: REMOTE_SCREEN_REFRESH_MS,
   });
   const interact = trpc.team.jira.browserLoginInteract.useMutation({ onError: error => toast.error(error.message) });
   const interactionQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const latestSessionId = useRef<string | null>(sessionId);
+  latestSessionId.current = sessionId;
+  const interactRef = useRef(interact);
+  interactRef.current = interact;
   const queueInteraction = (action: { type: "click"; x: number; y: number } | { type: "key"; key: string } | { type: "text"; text: string } | { type: "scroll"; deltaX: number; deltaY: number }) => {
-    interactionQueue.current = interactionQueue.current.catch(() => undefined).then(() => interact.mutateAsync({ teamId, sessionId: sessionId!, action }));
+    const activeSessionId = latestSessionId.current;
+    if (!activeSessionId) return;
+    interactionQueue.current = interactionQueue.current.catch(() => undefined).then(() => interactRef.current.mutateAsync({ teamId, sessionId: activeSessionId, action }));
   };
+  const textBatcher = useRef<ReturnType<typeof createRemoteBrowserTextBatcher> | null>(null);
+  if (!textBatcher.current) textBatcher.current = createRemoteBrowserTextBatcher(text => queueInteraction({ type: "text", text }));
+  const flushTypedText = () => textBatcher.current?.flush();
+  const queueTypedText = (text: string) => textBatcher.current?.append(text);
+  useEffect(() => () => flushTypedText(), []);
   const finish = trpc.team.jira.finishBrowserLogin.useMutation({
     onSuccess: async result => {
       if (!result.complete) toast.error(result.message);
@@ -562,25 +575,29 @@ function TeamJiraBrowserLogin({ teamId, jiraUrl }: { teamId: number; jiraUrl: st
         src={`data:image/jpeg;base64,${remoteScreen.data.image}`}
         alt="Janela remota de início de sessão Jira"
         onClick={event => {
+          flushTypedText();
           const bounds = event.currentTarget.getBoundingClientRect();
-          const x = Math.round((event.clientX - bounds.left) * 1280 / bounds.width);
-          const y = Math.round((event.clientY - bounds.top) * 800 / bounds.height);
+          const sourceWidth = event.currentTarget.naturalWidth || 1024;
+          const sourceHeight = event.currentTarget.naturalHeight || 768;
+          const x = Math.max(0, Math.min(sourceWidth - 1, Math.round((event.clientX - bounds.left) * sourceWidth / bounds.width)));
+          const y = Math.max(0, Math.min(sourceHeight - 1, Math.round((event.clientY - bounds.top) * sourceHeight / bounds.height)));
           event.currentTarget.focus();
           queueInteraction({ type: "click", x, y });
         }}
         onKeyDown={event => {
-          if (event.key.length === 1) {
+          if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
             event.preventDefault();
-            queueInteraction({ type: "text", text: event.key });
+            queueTypedText(event.key);
           } else if (["Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Shift", "Control", "Alt"].includes(event.key)) {
             event.preventDefault();
+            flushTypedText();
             queueInteraction({ type: "key", key: event.key });
           }
         }}
-        onWheel={event => queueInteraction({ type: "scroll", deltaX: event.deltaX, deltaY: event.deltaY })}
+        onWheel={event => { flushTypedText(); queueInteraction({ type: "scroll", deltaX: event.deltaX, deltaY: event.deltaY }); }}
         tabIndex={0}
       /> : remoteScreen.isError ? <div className="group-inline-error" role="alert">{remoteScreen.error.message}</div> : <p className="groups-loading"><LoaderCircle size={16} className="spin"/>A preparar a janela de autenticação…</p>}
-      <button type="button" className="button-primary" disabled={finish.isPending} onClick={() => finish.mutate({ teamId, sessionId })}>
+      <button type="button" className="button-primary" disabled={finish.isPending} onClick={async () => { flushTypedText(); await interactionQueue.current.catch(() => undefined); finish.mutate({ teamId, sessionId }); }}>
         <Check size={15}/>{finish.isPending ? "A confirmar login…" : "Concluir login e guardar sessão"}
       </button>
       <small>A janela expira após 2 minutos. A API Token/OAuth continua disponível como método recomendado.</small>

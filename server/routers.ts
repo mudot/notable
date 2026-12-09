@@ -182,7 +182,7 @@ export const appRouter = router({
       browserLoginInteract: protectedProcedure.input(z.object({
         teamId: z.number().int().positive(), sessionId: z.string().uuid(),
         action: z.discriminatedUnion("type", [
-          z.object({ type: z.literal("click"), x: z.number().min(0).max(1279), y: z.number().min(0).max(799) }),
+          z.object({ type: z.literal("click"), x: z.number().min(0).max(1023), y: z.number().min(0).max(767) }),
           z.object({ type: z.literal("key"), key: z.string().min(1).max(40) }),
           z.object({ type: z.literal("text"), text: z.string().max(2000) }),
           z.object({ type: z.literal("scroll"), deltaX: z.number().min(-1200).max(1200), deltaY: z.number().min(-1200).max(1200) }),

@@ -133,13 +133,14 @@ describe("Jira assisted browser login", () => {
     const started = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
     const waiting = await waitForStatus(3, 8, started.sessionId, "awaiting_login");
     expect(waiting.status).toBe("awaiting_login");
-    expect(launchMock).toHaveBeenCalledWith({ headless: false, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+    expect(launchMock).toHaveBeenCalledWith({ headless: false, args: ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"] });
     expect(gotoMock).toHaveBeenCalledWith("https://example.atlassian.net/login", expect.any(Object));
     expect(contextCloseMock).not.toHaveBeenCalled();
     expect(browserCloseMock).not.toHaveBeenCalled();
 
     const screen = await getJsmBrowserLoginScreen(3, 8, started.sessionId);
     expect(screen.image).toBe(Buffer.from("mock-screen").toString("base64"));
+    expect(screenshotMock).toHaveBeenCalledWith({ type: "jpeg", quality: 35, timeout: 5_000 });
     await interactWithJsmBrowser(3, 8, started.sessionId, { type: "click", x: 300, y: 250 });
     await interactWithJsmBrowser(3, 8, started.sessionId, { type: "key", key: "Enter" });
     await interactWithJsmBrowser(3, 8, started.sessionId, { type: "text", text: "user@example.com" });
@@ -162,10 +163,10 @@ describe("Jira assisted browser login", () => {
 
     const nextSession = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
     await waitForStatus(3, 8, nextSession.sessionId, "complete");
-    expect(launchMock).toHaveBeenNthCalledWith(2, { headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+    expect(launchMock).toHaveBeenNthCalledWith(2, { headless: true, args: ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"] });
     expect(browser.newContext).toHaveBeenLastCalledWith({
       storageState: { cookies: [{ name: "session", value: "secret-cookie" }], origins: [] },
-      viewport: { width: 1280, height: 800 },
+      viewport: { width: 1024, height: 768 },
     });
   });
 
