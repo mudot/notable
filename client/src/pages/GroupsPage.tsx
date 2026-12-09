@@ -4,8 +4,8 @@ import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import { trpc } from "@/lib/trpc";
-import { createRemoteBrowserTextBatcher } from "@/lib/remoteBrowserTextBatch";
 import type { AppRouter } from "../../../server/routers";
+import JiraNoVncStream from "@/components/JiraNoVncStream";
 import { TEAM_EXTENSION_CATALOG, isTeamExtensionId, type TeamExtensionId } from "../../../shared/teamExtensions";
 
 type Outputs = inferRouterOutputs<AppRouter>;
@@ -18,7 +18,6 @@ type TeamSubtask = Outputs["team"]["subtasks"]["list"][number];
 type GroupTab = "members" | "tasks" | "polls" | "wall" | "activities" | "extensions" | TeamExtensionId;
 
 const roleLabel: Record<Group["role"], string> = { owner: "Dono", admin: "Admin", member: "Membro" };
-const REMOTE_SCREEN_REFRESH_MS = 900;
 const tabItems: { id: GroupTab; label: string; icon: typeof UsersRound }[] = [
   { id: "tasks", label: "Tarefas", icon: Check },
   { id: "polls", label: "Enquetes", icon: Vote },
@@ -507,101 +506,36 @@ function TeamJiraBrowserLogin({ teamId, jiraUrl }: { teamId: number; jiraUrl: st
   const [siteUrl, setSiteUrl] = useState(jiraUrl);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [handledSessionId, setHandledSessionId] = useState<string | null>(null);
+  const [streamTicket, setStreamTicket] = useState<string | null>(null);
   const [rows, setRows] = useState<Array<{ issueKey: string; summary: string; status: string; reporter: string; createdAt: string }>>([]);
   const start = trpc.team.jira.startBrowserLogin.useMutation({
-    onSuccess: result => { setSessionId(result.sessionId); setHandledSessionId(null); setRows([]); },
+    onSuccess: result => { setSessionId(result.sessionId); setHandledSessionId(null); setStreamTicket(null); setRows([]); },
     onError: error => toast.error(error.message),
   });
   const status = trpc.team.jira.browserLoginStatus.useQuery({ teamId, sessionId: sessionId ?? "00000000-0000-0000-0000-000000000000" }, {
-    enabled: Boolean(sessionId),
-    retry: false,
+    enabled: Boolean(sessionId), retry: false,
     refetchInterval: query => ["complete", "failed", "expired"].includes(query.state.data?.status ?? "") ? false : 1200,
   });
-  const remoteScreen = trpc.team.jira.browserLoginScreen.useQuery({ teamId, sessionId: sessionId ?? "00000000-0000-0000-0000-000000000000" }, {
-    enabled: Boolean(sessionId && status.data?.status === "awaiting_login"),
-    retry: false,
-    refetchInterval: REMOTE_SCREEN_REFRESH_MS,
-  });
-  const interact = trpc.team.jira.browserLoginInteract.useMutation({ onError: error => toast.error(error.message) });
-  const interactionQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const latestSessionId = useRef<string | null>(sessionId);
-  latestSessionId.current = sessionId;
-  const interactRef = useRef(interact);
-  interactRef.current = interact;
-  const queueInteraction = (action: { type: "click"; x: number; y: number } | { type: "key"; key: string } | { type: "text"; text: string } | { type: "scroll"; deltaX: number; deltaY: number }) => {
-    const activeSessionId = latestSessionId.current;
-    if (!activeSessionId) return;
-    interactionQueue.current = interactionQueue.current.catch(() => undefined).then(() => interactRef.current.mutateAsync({ teamId, sessionId: activeSessionId, action }));
-  };
-  const textBatcher = useRef<ReturnType<typeof createRemoteBrowserTextBatcher> | null>(null);
-  if (!textBatcher.current) textBatcher.current = createRemoteBrowserTextBatcher(text => queueInteraction({ type: "text", text }));
-  const flushTypedText = () => textBatcher.current?.flush();
-  const queueTypedText = (text: string) => textBatcher.current?.append(text);
-  useEffect(() => () => flushTypedText(), []);
+  const ticketMutation = trpc.team.jira.browserStreamTicket.useMutation({ onSuccess: value => setStreamTicket(value.ticket), onError: error => toast.error(error.message) });
+  useEffect(() => {
+    if (sessionId && status.data?.status === "awaiting_login" && !streamTicket && !ticketMutation.isPending) ticketMutation.mutate({ teamId, sessionId });
+    if (status.data && status.data.status !== "awaiting_login") setStreamTicket(null);
+  }, [sessionId, status.data?.status, streamTicket, ticketMutation.isPending, teamId]);
   const finish = trpc.team.jira.finishBrowserLogin.useMutation({
-    onSuccess: async result => {
-      if (!result.complete) toast.error(result.message);
-      if (sessionId) await Promise.all([
-        status.refetch(),
-        remoteScreen.refetch(),
-      ]);
-    },
+    onSuccess: async result => { if (!result.complete) toast.error(result.message); if (sessionId) await status.refetch(); },
     onError: error => toast.error(error.message),
   });
-
   useEffect(() => {
     const result = status.data;
     if (!sessionId || !result || handledSessionId === sessionId) return;
-    if (result.status === "complete") {
-      setRows(result.requests ?? []);
-      setHandledSessionId(sessionId);
-      toast.success(`${result.requests?.length ?? 0} chamado(s) lido(s) na sessão temporária do navegador.`);
-    } else if (result.status === "failed" || result.status === "expired") {
-      setHandledSessionId(sessionId);
-      toast.error(result.errorMessage ?? "A sessão Jira terminou. Inicie novamente.");
-    }
+    if (result.status === "complete") { setRows(result.requests ?? []); setHandledSessionId(sessionId); toast.success(`${result.requests?.length ?? 0} chamado(s) lido(s) na sessão temporária do navegador.`); }
+    else if (result.status === "failed" || result.status === "expired") { setHandledSessionId(sessionId); toast.error(result.errorMessage ?? "A sessão Jira terminou. Inicie novamente."); }
   }, [handledSessionId, sessionId, status.data]);
-
   return <div className="team-jira-connect jira-browser-login">
-    <p>Se o login automático falhar, clique aqui para abrir o navegador e fazer o login manualmente (Google/MFA). Após concluir, a sessão será salva. A API Token/OAuth continua disponível como método recomendado e as credenciais não são recolhidas por este formulário.</p>
+    <p>O navegador remoto transmite a sessão em tempo real por uma ligação WebSocket autenticada. Use a janela para escolher o provedor e concluir o MFA. A sessão expira após 2 minutos.</p>
     {!jiraUrl.trim() && <label className="field-label">URL do site Jira Cloud<input type="url" required maxLength={512} placeholder="https://sua-empresa.atlassian.net" value={siteUrl} onChange={event => setSiteUrl(event.target.value)}/></label>}
-    {!sessionId && <button type="button" className="button-primary" disabled={start.isPending || !siteUrl.trim()} onClick={() => start.mutate({ teamId, jiraUrl: siteUrl.trim() })}>
-      <Link2 size={15}/>{start.isPending ? "A abrir navegador seguro…" : "Abrir navegador de login"}
-    </button>}
-    {sessionId && status.data?.status === "awaiting_login" && <section className="jira-remote-browser" aria-label="Janela remota de autenticação Atlassian">
-      <p>Use a janela abaixo para escolher o provedor e concluir o MFA. Clique na imagem para a focar; as teclas serão enviadas apenas a esta sessão autenticada.</p>
-      {remoteScreen.data?.image ? <img
-        className="jira-remote-browser-screen"
-        src={`data:image/jpeg;base64,${remoteScreen.data.image}`}
-        alt="Janela remota de início de sessão Jira"
-        onClick={event => {
-          flushTypedText();
-          const bounds = event.currentTarget.getBoundingClientRect();
-          const sourceWidth = event.currentTarget.naturalWidth || 1024;
-          const sourceHeight = event.currentTarget.naturalHeight || 768;
-          const x = Math.max(0, Math.min(sourceWidth - 1, Math.round((event.clientX - bounds.left) * sourceWidth / bounds.width)));
-          const y = Math.max(0, Math.min(sourceHeight - 1, Math.round((event.clientY - bounds.top) * sourceHeight / bounds.height)));
-          event.currentTarget.focus();
-          queueInteraction({ type: "click", x, y });
-        }}
-        onKeyDown={event => {
-          if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            event.preventDefault();
-            queueTypedText(event.key);
-          } else if (["Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Shift", "Control", "Alt"].includes(event.key)) {
-            event.preventDefault();
-            flushTypedText();
-            queueInteraction({ type: "key", key: event.key });
-          }
-        }}
-        onWheel={event => { flushTypedText(); queueInteraction({ type: "scroll", deltaX: event.deltaX, deltaY: event.deltaY }); }}
-        tabIndex={0}
-      /> : remoteScreen.isError ? <div className="group-inline-error" role="alert">{remoteScreen.error.message}</div> : <p className="groups-loading"><LoaderCircle size={16} className="spin"/>A preparar a janela de autenticação…</p>}
-      <button type="button" className="button-primary" disabled={finish.isPending} onClick={async () => { flushTypedText(); await interactionQueue.current.catch(() => undefined); finish.mutate({ teamId, sessionId }); }}>
-        <Check size={15}/>{finish.isPending ? "A confirmar login…" : "Concluir login e guardar sessão"}
-      </button>
-      <small>A janela expira após 2 minutos. A API Token/OAuth continua disponível como método recomendado.</small>
-    </section>}
+    {!sessionId && <button type="button" className="button-primary" disabled={start.isPending || !siteUrl.trim()} onClick={() => start.mutate({ teamId, jiraUrl: siteUrl.trim() })}><Link2 size={15}/>{start.isPending ? "A abrir navegador seguro…" : "Abrir navegador de login"}</button>}
+    {sessionId && status.data?.status === "awaiting_login" && <section className="jira-remote-browser" aria-label="Janela remota de autenticação Atlassian"><p>O ecrã é transmitido em tempo real. Clique na janela para focar e digite normalmente.</p>{streamTicket ? <JiraNoVncStream ticket={streamTicket}/> : <p className="groups-loading" role="status"><LoaderCircle size={16} className="spin"/>A estabelecer transmissão segura…</p>}<button type="button" className="button-primary" disabled={finish.isPending} onClick={() => finish.mutate({ teamId, sessionId })}><Check size={15}/>{finish.isPending ? "A confirmar login…" : "Concluir login e guardar sessão"}</button><small>A janela expira após 2 minutos. A API Token/OAuth continua disponível como método recomendado.</small></section>}
     {sessionId && status.data?.status === "starting" && <p className="groups-loading" role="status"><LoaderCircle size={16} className="spin"/>A preparar a autenticação segura…</p>}
     {sessionId && status.isError && <div className="group-inline-error" role="alert">{status.error.message}</div>}
     {sessionId && (status.data?.status === "failed" || status.data?.status === "expired") && <div className="group-inline-error" role="alert">{status.data.errorMessage}</div>}

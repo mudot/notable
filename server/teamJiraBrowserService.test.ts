@@ -20,7 +20,7 @@ vi.mock("./db", () => ({ getDb: vi.fn(async () => dbMock) }));
 vi.mock("playwright", () => ({ chromium: { launch: launchMock } }));
 
 import { decryptTeamJiraSecret } from "./teamJiraService";
-import { extractJsmRequestRows, finishJsmBrowserLogin, getJsmBrowserLoginScreen, getJsmBrowserLoginStatus, interactWithJsmBrowser, startJsmBrowserLogin } from "./teamJiraBrowserService";
+import { consumeJsmBrowserStreamTicket, createJsmBrowserStreamTicket, extractJsmRequestRows, finishJsmBrowserLogin, getJsmBrowserLoginStatus, startJsmBrowserLogin } from "./teamJiraBrowserService";
 
 let membershipFound = true;
 let latestSessionId: string | null = null;
@@ -138,17 +138,10 @@ describe("Jira assisted browser login", () => {
     expect(contextCloseMock).not.toHaveBeenCalled();
     expect(browserCloseMock).not.toHaveBeenCalled();
 
-    const screen = await getJsmBrowserLoginScreen(3, 8, started.sessionId);
-    expect(screen.image).toBe(Buffer.from("mock-screen").toString("base64"));
-    expect(screenshotMock).toHaveBeenCalledWith({ type: "jpeg", quality: 35, timeout: 5_000 });
-    await interactWithJsmBrowser(3, 8, started.sessionId, { type: "click", x: 300, y: 250 });
-    await interactWithJsmBrowser(3, 8, started.sessionId, { type: "key", key: "Enter" });
-    await interactWithJsmBrowser(3, 8, started.sessionId, { type: "text", text: "user@example.com" });
-    await interactWithJsmBrowser(3, 8, started.sessionId, { type: "scroll", deltaX: 0, deltaY: 200 });
-    expect(page.mouse.click).toHaveBeenCalledWith(300, 250);
-    expect(page.keyboard.press).toHaveBeenCalledWith("Enter");
-    expect(page.keyboard.insertText).toHaveBeenCalledWith("user@example.com");
-    expect(page.mouse.wheel).toHaveBeenCalledWith(0, 200);
+    const ticket = await createJsmBrowserStreamTicket(3, 8, started.sessionId);
+    expect(ticket.ticket).toMatch(/^[A-Za-z0-9_-]{40,50}$/);
+    expect(consumeJsmBrowserStreamTicket(ticket.ticket)).toEqual({ sessionId: started.sessionId, userId: 3, teamId: 8 });
+    expect(consumeJsmBrowserStreamTicket(ticket.ticket)).toBeNull();
 
     await expect(finishJsmBrowserLogin(3, 8, started.sessionId)).resolves.toEqual({ complete: true, requests: 1 });
     const completed = await getJsmBrowserLoginStatus(3, 8, started.sessionId);
@@ -198,12 +191,12 @@ describe("Jira assisted browser login", () => {
     expect(launchMock).not.toHaveBeenCalled();
   });
 
-  it("only returns browser screenshots to the owning member and expires an overdue login", async () => {
+  it("only issues stream tickets to the owning member and expires an overdue login", async () => {
     setupBrowser();
     const started = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
     await waitForStatus(3, 8, started.sessionId, "awaiting_login");
     membershipFound = false;
-    await expect(getJsmBrowserLoginScreen(4, 8, started.sessionId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(createJsmBrowserStreamTicket(4, 8, started.sessionId)).rejects.toMatchObject({ code: "NOT_FOUND" });
 
     membershipFound = true;
     const row = sessionRows.get(started.sessionId)!;

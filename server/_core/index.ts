@@ -1,6 +1,8 @@
 import "dotenv/config";
 import express from "express";
 import { createServer } from "http";
+import { connect as connectTcp } from "net";
+import { WebSocketServer } from "ws";
 import { Agent, setGlobalDispatcher } from "undici";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerGoogleCalendarOAuthRoutes } from "../googleCalendarOAuth";
@@ -11,6 +13,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { registerScannerUploadRoute } from "../scanUploadRoute";
+import { consumeJsmBrowserStreamTicket, releaseJsmBrowserStream } from "../teamJiraBrowserService";
 
 setGlobalDispatcher(new Agent({
   headersTimeout: 120_000,
@@ -21,6 +24,28 @@ setGlobalDispatcher(new Agent({
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  const streamServer = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  server.on("upgrade", (request, socket, head) => {
+    let url: URL;
+    try { url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`); } catch { socket.destroy(); return; }
+    if (url.pathname !== "/api/jira-browser-stream") { socket.destroy(); return; }
+    const origin = request.headers.origin;
+    try { if (!origin || new URL(origin).host !== request.headers.host || url.searchParams.getAll("ticket").length !== 1) { socket.destroy(); return; } }
+    catch { socket.destroy(); return; }
+    const ticket = url.searchParams.get("ticket") ?? "";
+    const stream = /^[A-Za-z0-9_-]{40,50}$/.test(ticket) ? consumeJsmBrowserStreamTicket(ticket) : null;
+    if (!stream) { socket.destroy(); return; }
+    streamServer.handleUpgrade(request, socket, head, ws => {
+      const vnc = connectTcp(Number(process.env.JIRA_VNC_PORT || 5900), "127.0.0.1");
+      const release = () => releaseJsmBrowserStream(stream.sessionId);
+      vnc.on("data", data => { if (ws.readyState === ws.OPEN) ws.send(data, { binary: true }); });
+      ws.on("message", (data, binary) => { if (binary && !vnc.destroyed) vnc.write(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer)); });
+      ws.on("close", () => { release(); vnc.destroy(); });
+      ws.on("error", () => { release(); vnc.destroy(); });
+      vnc.on("error", () => ws.close(1011, "VNC indisponível"));
+      vnc.on("close", () => { release(); if (ws.readyState === ws.OPEN) ws.close(1000, "Sessão encerrada"); });
+    });
+  });
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));

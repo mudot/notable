@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
@@ -8,11 +8,6 @@ import { getDb } from "./db";
 
 export type BrowserServiceRequest = { issueKey: string; summary: string; status: string; reporter: string; createdAt: string };
 export type BrowserLoginStatus = "starting" | "awaiting_login" | "awaiting_approval" | "complete" | "failed" | "expired";
-type BrowserInteraction =
-  | { type: "click"; x: number; y: number }
-  | { type: "key"; key: string }
-  | { type: "text"; text: string }
-  | { type: "scroll"; deltaX: number; deltaY: number };
 type ActiveBrowserSession = { browser: Browser; context: BrowserContext; page: Page; teamId: number; userId: number; timeout: NodeJS.Timeout; interactionQueue: Promise<void> };
 const SCREEN_WIDTH = 1024;
 const SCREEN_HEIGHT = 768;
@@ -22,6 +17,8 @@ const SAVED_STATE_TTL_MS = 30 * 24 * 60 * 60_000;
 const SESSION_CLEANUP_AGE_MS = 24 * 60 * 60_000;
 const REQUESTS_PATH = "/servicedesk/customer/user/requests";
 const activeBrowserSessions = new Map<string, ActiveBrowserSession>();
+const streamTickets = new Map<string, { sessionId: string; userId: number; teamId: number; expiresAt: number }>();
+const streamingSessions = new Set<string>();
 
 export function extractJsmRequestRows(rows: string[][]): BrowserServiceRequest[] {
   return rows.map(cells => cells.map(value => value.trim())).map(cells => {
@@ -224,31 +221,34 @@ export async function getJsmBrowserLoginStatus(userId: number, teamId: number, s
   };
 }
 
-export async function getJsmBrowserLoginScreen(userId: number, teamId: number, sessionId: string) {
+export async function createJsmBrowserStreamTicket(userId: number, teamId: number, sessionId: string) {
   const { row } = await requireOwnedSession(userId, teamId, sessionId);
-  if (row.status !== "awaiting_login") return { status: row.status, image: null, errorMessage: row.errorMessage };
+  if (row.status !== "awaiting_login") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A sessão de login não está activa." });
   const active = activeBrowserSessions.get(sessionId);
   if (!active || active.userId !== userId || active.teamId !== teamId) throw new TRPCError({ code: "NOT_FOUND", message: "A janela de login já não está disponível. Inicie outra sessão." });
-  await active.interactionQueue.catch(() => undefined);
-  const image = await active.page.screenshot({ type: "jpeg", quality: 35, timeout: 5_000 });
-  return { status: row.status, image: image.toString("base64"), errorMessage: null };
+  if (streamingSessions.has(sessionId)) throw new TRPCError({ code: "CONFLICT", message: "Já existe uma ligação ao navegador. Recarregue a janela." });
+  for (const [ticket, value] of streamTickets) if (value.expiresAt <= Date.now()) streamTickets.delete(ticket);
+  if ([...streamTickets.values()].some(value => value.sessionId === sessionId)) throw new TRPCError({ code: "CONFLICT", message: "Já existe uma ligação ao navegador. Recarregue a janela." });
+  const ticket = randomBytes(32).toString("base64url");
+  streamTickets.set(ticket, { sessionId, userId, teamId, expiresAt: Date.now() + 30_000 });
+  return { ticket, expiresAt: new Date(Date.now() + 30_000).toISOString() };
 }
 
-export async function interactWithJsmBrowser(userId: number, teamId: number, sessionId: string, action: BrowserInteraction) {
-  const { row } = await requireOwnedSession(userId, teamId, sessionId);
-  const active = activeBrowserSessions.get(sessionId);
-  if (row.status !== "awaiting_login" || !active || active.userId !== userId || active.teamId !== teamId) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A sessão de login não está ativa." });
-  }
-  const operation = active.interactionQueue.then(async () => {
-    if (action.type === "click") await active.page.mouse.click(action.x, action.y);
-    else if (action.type === "key") await active.page.keyboard.press(action.key);
-    else if (action.type === "text") await active.page.keyboard.insertText(action.text);
-    else await active.page.mouse.wheel(action.deltaX, action.deltaY);
-  });
-  active.interactionQueue = operation.catch(() => undefined);
-  await operation;
-  return { ok: true };
+export function consumeJsmBrowserStreamTicket(ticket: string) {
+  const value = streamTickets.get(ticket);
+  streamTickets.delete(ticket);
+  if (!value || value.expiresAt <= Date.now()) return null;
+  const active = activeBrowserSessions.get(value.sessionId);
+  if (!active || active.userId !== value.userId || active.teamId !== value.teamId) return null;
+  if (streamingSessions.has(value.sessionId)) return null;
+  streamingSessions.add(value.sessionId);
+  return { sessionId: value.sessionId, userId: value.userId, teamId: value.teamId };
+}
+
+export function releaseJsmBrowserStream(sessionId: string) { streamingSessions.delete(sessionId); }
+
+export function isJsmBrowserSessionActive(sessionId: string) {
+  return activeBrowserSessions.has(sessionId);
 }
 
 export async function finishJsmBrowserLogin(userId: number, teamId: number, sessionId: string) {
