@@ -1,16 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, lt } from "drizzle-orm";
+import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { teamJiraBrowserSessions, teamMembers } from "../drizzle/schema";
+import { decryptTeamJiraSecret, encryptTeamJiraSecret } from "./teamJiraService";
 import { getDb } from "./db";
 
 export type BrowserServiceRequest = { issueKey: string; summary: string; status: string; reporter: string; createdAt: string };
-export type BrowserLoginStatus = "starting" | "awaiting_approval" | "complete" | "failed" | "expired";
-type MicrosoftMfaPrompt = { detected: boolean; number: string | null };
-const APPROVAL_TIMEOUT_MS = 2 * 60_000;
-const LOGIN_SETUP_GRACE_MS = 30_000;
+export type BrowserLoginStatus = "starting" | "awaiting_login" | "awaiting_approval" | "complete" | "failed" | "expired";
+type BrowserInteraction =
+  | { type: "click"; x: number; y: number }
+  | { type: "key"; key: string }
+  | { type: "text"; text: string }
+  | { type: "scroll"; deltaX: number; deltaY: number };
+type ActiveBrowserSession = { browser: Browser; context: BrowserContext; page: Page; teamId: number; userId: number; timeout: NodeJS.Timeout; interactionQueue: Promise<void> };
+const SCREEN_WIDTH = 1280;
+const SCREEN_HEIGHT = 800;
+const LOGIN_TIMEOUT_MS = 2 * 60_000;
+const SAVED_STATE_TTL_MS = 30 * 24 * 60 * 60_000;
 const SESSION_CLEANUP_AGE_MS = 24 * 60 * 60_000;
+const REQUESTS_PATH = "/servicedesk/customer/user/requests";
+const activeBrowserSessions = new Map<string, ActiveBrowserSession>();
 
 export function extractJsmRequestRows(rows: string[][]): BrowserServiceRequest[] {
   return rows.map(cells => cells.map(value => value.trim())).map(cells => {
@@ -23,15 +33,6 @@ export function extractJsmRequestRows(rows: string[][]): BrowserServiceRequest[]
     const offset = sameCellSummary ? 0 : 1;
     return { issueKey, summary: sameCellSummary || cells[index + 1] || "", status: cells[index + 1 + offset] ?? "", reporter: cells[index + 2 + offset] ?? "", createdAt: cells[index + 3 + offset] ?? "" };
   }).filter((item): item is BrowserServiceRequest => Boolean(item));
-}
-
-export function extractMicrosoftAuthenticatorNumber(texts: string[]): string | null {
-  for (const text of texts) {
-    if (text.trim().length > 120) continue;
-    const match = text.match(/(?:^|\D)(\d{2})(?=\D|$)/);
-    if (match?.[1]) return match[1];
-  }
-  return null;
 }
 
 function safeJiraUrl(input: string) {
@@ -52,107 +53,7 @@ async function requireMember(userId: number, teamId: number) {
   return db;
 }
 
-async function updateSession(sessionId: string, values: Partial<typeof teamJiraBrowserSessions.$inferInsert>) {
-  const db = await getDb();
-  if (!db) throw new Error("database unavailable");
-  await db.update(teamJiraBrowserSessions).set({ ...values, updatedAt: new Date() }).where(eq(teamJiraBrowserSessions.id, sessionId));
-}
-
-async function microsoftMfaPrompt(page: Page): Promise<MicrosoftMfaPrompt> {
-  const title = page.locator("#idDiv_SAOTCAS_Title");
-  const titleVisible = await title.isVisible().catch(() => false);
-  const textParts = await page.locator("#idDiv_SAOTCAS_Title, #idRichContext_DisplaySign, div[data-bind*='text']").allTextContents().catch(() => [] as string[]);
-  const bodyText = await page.locator("body").innerText().catch(() => "");
-  const combined = [...textParts, bodyText].join("\n");
-  const detected = titleVisible || /number matching|enter the number|approve (?:the )?sign-in request|microsoft authenticator/i.test(combined);
-  if (!detected) return { detected: false, number: null };
-  return { detected: true, number: extractMicrosoftAuthenticatorNumber(textParts) };
-}
-
-async function runBrowserLogin(sessionId: string, email: string, passwordInput: string, baseUrl: string, expiresAt: Date) {
-  let browser: Browser | undefined;
-  let context: BrowserContext | undefined;
-  let password = passwordInput;
-  try {
-    browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
-    context = await browser.newContext();
-    const page = await context.newPage();
-    await page.goto(`${baseUrl}/login`, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    const emailInput = page.locator("input#username, input[name='username'], input[type='email']").first();
-    if (await emailInput.isVisible().catch(() => false)) {
-      await emailInput.fill(email.trim());
-      const continueButton = page.locator("button[type='submit'], #login-submit").first();
-      if (await continueButton.isVisible().catch(() => false)) await continueButton.click();
-    }
-    const passwordField = page.locator("input#password, input[name='password'], input[type='password']").first();
-    if (await passwordField.isVisible({ timeout: 10_000 }).catch(() => false)) {
-      await passwordField.fill(password);
-      password = "";
-      const loginButton = page.locator("button[type='submit'], #login-submit").first();
-      if (await loginButton.isVisible().catch(() => false)) await loginButton.click();
-    } else {
-      password = "";
-    }
-
-    let prompt = await microsoftMfaPrompt(page);
-    const promptWaitUntil = Math.min(expiresAt.getTime(), Date.now() + LOGIN_SETUP_GRACE_MS);
-    while (!prompt.detected && Date.now() < promptWaitUntil && /login\.microsoftonline\.com|login\.windows\.net/i.test(page.url())) {
-      await page.waitForTimeout(300);
-      prompt = await microsoftMfaPrompt(page);
-    }
-
-    if (prompt.detected) {
-      const approvalExpiresAt = new Date(Date.now() + APPROVAL_TIMEOUT_MS);
-      await updateSession(sessionId, { status: "awaiting_approval", challengeNumber: prompt.number, expiresAt: approvalExpiresAt, errorMessage: null });
-      let currentChallengeNumber = prompt.number;
-      let approved = false;
-      while (Date.now() < approvalExpiresAt.getTime()) {
-        await page.waitForTimeout(800);
-        prompt = await microsoftMfaPrompt(page);
-        if (!prompt.detected) { approved = true; break; }
-        if (prompt.number && prompt.number !== currentChallengeNumber) {
-          currentChallengeNumber = prompt.number;
-          await updateSession(sessionId, { challengeNumber: prompt.number });
-        }
-      }
-      if (!approved) {
-        await updateSession(sessionId, { status: "expired", challengeNumber: null, errorMessage: "A aprovação não foi concluída em 2 minutos. Inicie uma nova sessão." });
-        return;
-      }
-      await updateSession(sessionId, { status: "starting", challengeNumber: null, errorMessage: null });
-    }
-
-    await page.goto(`${baseUrl}/servicedesk/customer/user/requests`, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.locator("table tbody tr").first().waitFor({ state: "visible", timeout: 12_000 }).catch(() => undefined);
-    const rows = await page.locator("table tbody tr").evaluateAll(elements => elements.map(row => Array.from(row.querySelectorAll("th,td")).map(cell => cell.textContent?.trim() ?? "")));
-    if (!rows.length && /login|id\.atlassian\.com/i.test(page.url())) {
-      await updateSession(sessionId, { status: "failed", errorMessage: "O Jira não concluiu a autenticação. Verifique o login, o SSO ou a aprovação MFA e tente novamente." });
-      return;
-    }
-    await updateSession(sessionId, { status: "complete", challengeNumber: null, requests: extractJsmRequestRows(rows), errorMessage: null });
-  } catch {
-    await updateSession(sessionId, { status: "failed", challengeNumber: null, errorMessage: "Não foi possível concluir o login no Jira pelo navegador. Tente novamente ou use OAuth/API Token." }).catch(() => undefined);
-  } finally {
-    password = "";
-    await context?.close().catch(() => undefined);
-    await browser?.close().catch(() => undefined);
-  }
-}
-
-export async function startJsmBrowserLogin(userId: number, teamId: number, email: string, password: string, jiraUrl: string) {
-  const db = await requireMember(userId, teamId);
-  if (!email.trim() || !password || password.length > 2048) throw new TRPCError({ code: "BAD_REQUEST", message: "Informe e-mail e senha válidos." });
-  const baseUrl = safeJiraUrl(jiraUrl);
-  const now = Date.now();
-  const sessionId = randomUUID();
-  const expiresAt = new Date(now + APPROVAL_TIMEOUT_MS + LOGIN_SETUP_GRACE_MS);
-  await db.delete(teamJiraBrowserSessions).where(lt(teamJiraBrowserSessions.expiresAt, new Date(now - SESSION_CLEANUP_AGE_MS)));
-  await db.insert(teamJiraBrowserSessions).values({ id: sessionId, teamId, userId, status: "starting", challengeNumber: null, requests: null, errorMessage: null, expiresAt });
-  void runBrowserLogin(sessionId, email, password, baseUrl, expiresAt);
-  return { sessionId, expiresAt };
-}
-
-export async function getJsmBrowserLoginStatus(userId: number, teamId: number, sessionId: string) {
+async function requireOwnedSession(userId: number, teamId: number, sessionId: string) {
   const db = await requireMember(userId, teamId);
   const [row] = await db.select().from(teamJiraBrowserSessions).where(and(
     eq(teamJiraBrowserSessions.id, sessionId),
@@ -160,9 +61,130 @@ export async function getJsmBrowserLoginStatus(userId: number, teamId: number, s
     eq(teamJiraBrowserSessions.userId, userId),
   )).limit(1);
   if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Sessão de autenticação não encontrada." });
-  if ((row.status === "starting" || row.status === "awaiting_approval") && row.expiresAt.getTime() <= Date.now()) {
-    const message = row.status === "awaiting_approval" ? "A aprovação não foi concluída em 2 minutos. Inicie uma nova sessão." : "A preparação do login expirou. Inicie uma nova sessão.";
+  return { db, row };
+}
+
+async function updateSession(sessionId: string, values: Partial<typeof teamJiraBrowserSessions.$inferInsert>) {
+  const db = await getDb();
+  if (!db) throw new Error("database unavailable");
+  await db.update(teamJiraBrowserSessions).set({ ...values, updatedAt: new Date() }).where(eq(teamJiraBrowserSessions.id, sessionId));
+}
+
+async function closeActiveSession(sessionId: string) {
+  const active = activeBrowserSessions.get(sessionId);
+  if (!active) return;
+  clearTimeout(active.timeout);
+  activeBrowserSessions.delete(sessionId);
+  await active.interactionQueue.catch(() => undefined);
+  await active.context.close().catch(() => undefined);
+  await active.browser.close().catch(() => undefined);
+}
+
+async function failSession(sessionId: string, errorMessage: string) {
+  await updateSession(sessionId, { status: "failed", challengeNumber: null, errorMessage }).catch(() => undefined);
+  await closeActiveSession(sessionId);
+}
+
+async function pageRequests(page: Page) {
+  await page.locator("table tbody tr").first().waitFor({ state: "visible", timeout: 8_000 }).catch(() => undefined);
+  const rows = await page.locator("table tbody tr").evaluateAll(elements => elements.map(row => Array.from(row.querySelectorAll("th,td")).map(cell => cell.textContent?.trim() ?? "")));
+  return extractJsmRequestRows(rows);
+}
+
+function isJiraLoginUrl(value: string) {
+  return /(?:\/login|id\.atlassian\.com|login\.microsoftonline\.com|accounts\.google\.com)/i.test(value);
+}
+
+async function readPreviousStorageState(teamId: number, userId: number) {
+  const db = await getDb();
+  if (!db) return null;
+  const [saved] = await db.select({ ciphertext: teamJiraBrowserSessions.storageStateCiphertext })
+    .from(teamJiraBrowserSessions)
+    .where(and(
+      eq(teamJiraBrowserSessions.teamId, teamId),
+      eq(teamJiraBrowserSessions.userId, userId),
+      eq(teamJiraBrowserSessions.status, "complete"),
+      gt(teamJiraBrowserSessions.expiresAt, new Date()),
+    ))
+    .orderBy(desc(teamJiraBrowserSessions.updatedAt)).limit(1);
+  if (!saved?.ciphertext) return null;
+  try { return JSON.parse(decryptTeamJiraSecret(saved.ciphertext)); } catch { return null; }
+}
+
+function setLoginTimeout(sessionId: string, userId: number, teamId: number, browser: Browser, context: BrowserContext, page: Page) {
+  const timeout = setTimeout(() => {
+    void updateSession(sessionId, { status: "expired", challengeNumber: null, errorMessage: "O login manual expirou após 2 minutos. Inicie uma nova sessão." })
+      .finally(() => closeActiveSession(sessionId));
+  }, LOGIN_TIMEOUT_MS);
+  timeout.unref?.();
+  activeBrowserSessions.set(sessionId, { browser, context, page, teamId, userId, timeout, interactionQueue: Promise.resolve() });
+}
+
+async function runBrowserLogin(sessionId: string, userId: number, teamId: number, baseUrl: string, expiresAt: Date) {
+  let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
+  try {
+    const savedState = await readPreviousStorageState(teamId, userId);
+    if (savedState) {
+      try {
+        browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+        context = await browser.newContext({ storageState: savedState, viewport: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}${REQUESTS_PATH}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+        if (!isJiraLoginUrl(page.url())) {
+          const requests = await pageRequests(page);
+          const refreshedState = await context.storageState();
+          await updateSession(sessionId, {
+            status: "complete", challengeNumber: null, requests,
+            storageStateCiphertext: encryptTeamJiraSecret(JSON.stringify(refreshedState)),
+            expiresAt: new Date(Date.now() + SAVED_STATE_TTL_MS), errorMessage: null,
+          });
+          return;
+        }
+      } catch { /* expired saved state falls through to interactive login */ }
+      await context?.close().catch(() => undefined);
+      await browser?.close().catch(() => undefined);
+      browser = undefined;
+      context = undefined;
+    }
+
+    browser = await chromium.launch({ headless: false, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+    context = await browser.newContext({ viewport: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } });
+    const page = await context.newPage();
+    await page.goto(`${baseUrl}/login`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    setLoginTimeout(sessionId, userId, teamId, browser, context, page);
+    browser = undefined;
+    context = undefined;
+    await updateSession(sessionId, { status: "awaiting_login", challengeNumber: null, expiresAt, errorMessage: null });
+  } catch {
+    await failSession(sessionId, "Não foi possível abrir o navegador de login. Verifique a ligação e tente novamente.");
+  } finally {
+    await context?.close().catch(() => undefined);
+    await browser?.close().catch(() => undefined);
+  }
+}
+
+export async function startJsmBrowserLogin(userId: number, teamId: number, jiraUrl: string) {
+  const db = await requireMember(userId, teamId);
+  const baseUrl = safeJiraUrl(jiraUrl);
+  const now = Date.now();
+  const sessionId = randomUUID();
+  const expiresAt = new Date(now + LOGIN_TIMEOUT_MS);
+  await db.delete(teamJiraBrowserSessions).where(lt(teamJiraBrowserSessions.expiresAt, new Date(now - SESSION_CLEANUP_AGE_MS)));
+  await db.insert(teamJiraBrowserSessions).values({
+    id: sessionId, teamId, userId, status: "starting", challengeNumber: null, requests: null,
+    siteUrl: baseUrl, storageStateCiphertext: null, errorMessage: null, expiresAt,
+  });
+  void runBrowserLogin(sessionId, userId, teamId, baseUrl, expiresAt);
+  return { sessionId, expiresAt };
+}
+
+export async function getJsmBrowserLoginStatus(userId: number, teamId: number, sessionId: string) {
+  const { db, row } = await requireOwnedSession(userId, teamId, sessionId);
+  if ((row.status === "starting" || row.status === "awaiting_login" || row.status === "awaiting_approval") && row.expiresAt.getTime() <= Date.now()) {
+    const message = "O login manual expirou após 2 minutos. Inicie uma nova sessão.";
     await db.update(teamJiraBrowserSessions).set({ status: "expired", challengeNumber: null, errorMessage: message, updatedAt: new Date() }).where(eq(teamJiraBrowserSessions.id, sessionId));
+    await closeActiveSession(sessionId);
     return { sessionId, status: "expired" as const, challengeNumber: null, requests: null, errorMessage: message, expiresAt: row.expiresAt };
   }
   return {
@@ -173,4 +195,57 @@ export async function getJsmBrowserLoginStatus(userId: number, teamId: number, s
     errorMessage: row.errorMessage,
     expiresAt: row.expiresAt,
   };
+}
+
+export async function getJsmBrowserLoginScreen(userId: number, teamId: number, sessionId: string) {
+  const { row } = await requireOwnedSession(userId, teamId, sessionId);
+  if (row.status !== "awaiting_login") return { status: row.status, image: null, errorMessage: row.errorMessage };
+  const active = activeBrowserSessions.get(sessionId);
+  if (!active || active.userId !== userId || active.teamId !== teamId) throw new TRPCError({ code: "NOT_FOUND", message: "A janela de login já não está disponível. Inicie outra sessão." });
+  await active.interactionQueue.catch(() => undefined);
+  const image = await active.page.screenshot({ type: "jpeg", quality: 55, timeout: 5_000 });
+  return { status: row.status, image: image.toString("base64"), errorMessage: null };
+}
+
+export async function interactWithJsmBrowser(userId: number, teamId: number, sessionId: string, action: BrowserInteraction) {
+  const { row } = await requireOwnedSession(userId, teamId, sessionId);
+  const active = activeBrowserSessions.get(sessionId);
+  if (row.status !== "awaiting_login" || !active || active.userId !== userId || active.teamId !== teamId) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A sessão de login não está ativa." });
+  }
+  const operation = active.interactionQueue.then(async () => {
+    if (action.type === "click") await active.page.mouse.click(action.x, action.y);
+    else if (action.type === "key") await active.page.keyboard.press(action.key);
+    else if (action.type === "text") await active.page.keyboard.insertText(action.text);
+    else await active.page.mouse.wheel(action.deltaX, action.deltaY);
+  });
+  active.interactionQueue = operation.catch(() => undefined);
+  await operation;
+  return { ok: true };
+}
+
+export async function finishJsmBrowserLogin(userId: number, teamId: number, sessionId: string) {
+  const { row } = await requireOwnedSession(userId, teamId, sessionId);
+  const active = activeBrowserSessions.get(sessionId);
+  if (row.status !== "awaiting_login" || !active || active.userId !== userId || active.teamId !== teamId) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A janela de login não está ativa." });
+  }
+  if (!row.siteUrl) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A sessão não tem um URL Jira associado. Inicie um novo login." });
+  const siteUrl = safeJiraUrl(row.siteUrl);
+  try {
+    await active.interactionQueue;
+    await active.page.goto(`${siteUrl}${REQUESTS_PATH}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    if (isJiraLoginUrl(active.page.url())) return { complete: false, message: "Ainda não foi possível confirmar o login. Termine a autenticação na janela e tente novamente." };
+    const requests = await pageRequests(active.page);
+    const storageState = await active.context.storageState();
+    await updateSession(sessionId, {
+      status: "complete", challengeNumber: null, requests,
+      storageStateCiphertext: encryptTeamJiraSecret(JSON.stringify(storageState)),
+      expiresAt: new Date(Date.now() + SAVED_STATE_TTL_MS), errorMessage: null,
+    });
+    await closeActiveSession(sessionId);
+    return { complete: true, requests: requests.length };
+  } catch {
+    throw new TRPCError({ code: "BAD_GATEWAY", message: "Não foi possível confirmar o acesso ao portal Jira. Tente novamente." });
+  }
 }

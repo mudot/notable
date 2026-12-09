@@ -1,85 +1,99 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { teamJiraBrowserSessions, teamMembers } from "../drizzle/schema";
 
-const { dbMock, launchMock, contextCloseMock, browserCloseMock, fillMock, gotoMock } = vi.hoisted(() => ({
-  dbMock: {
-    select: vi.fn(),
-    insert: vi.fn(),
-    update: vi.fn(),
-    delete: vi.fn(),
-  },
+const { dbMock, launchMock, contextCloseMock, browserCloseMock, screenshotMock, storageStateMock, gotoMock, clickMock, keyMock, textMock, wheelMock, sessionRows } = vi.hoisted(() => ({
+  dbMock: { select: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn() },
   launchMock: vi.fn(),
   contextCloseMock: vi.fn(),
   browserCloseMock: vi.fn(),
-  fillMock: vi.fn(),
+  screenshotMock: vi.fn(),
+  storageStateMock: vi.fn(),
   gotoMock: vi.fn(),
+  clickMock: vi.fn(),
+  keyMock: vi.fn(),
+  textMock: vi.fn(),
+  wheelMock: vi.fn(),
+  sessionRows: new Map<string, Record<string, any>>(),
 }));
 
 vi.mock("./db", () => ({ getDb: vi.fn(async () => dbMock) }));
 vi.mock("playwright", () => ({ chromium: { launch: launchMock } }));
 
-import { extractJsmRequestRows, extractMicrosoftAuthenticatorNumber, getJsmBrowserLoginStatus, startJsmBrowserLogin } from "./teamJiraBrowserService";
+import { decryptTeamJiraSecret } from "./teamJiraService";
+import { extractJsmRequestRows, finishJsmBrowserLogin, getJsmBrowserLoginScreen, getJsmBrowserLoginStatus, interactWithJsmBrowser, startJsmBrowserLogin } from "./teamJiraBrowserService";
 
 let membershipFound = true;
-let storedSession: Record<string, any> | null = null;
-let mfaActive = false;
-let mfaPollCount = 0;
-let loginClickCount = 0;
+let latestSessionId: string | null = null;
+let currentUrl = "https://example.atlassian.net/login";
 const requestRows = [["TICKET-315945", "Cannot access portal", "Open", "Ricardo", "07/12/2026"]];
 
 function configureDb() {
   dbMock.select.mockImplementation(() => ({
-    from: (table: unknown) => ({
-      where: () => ({
-        limit: async () => table === teamMembers
-          ? membershipFound ? [{ teamId: 8 }] : []
-          : storedSession ? [{ ...storedSession }] : [],
-      }),
-    }),
+    from: (table: unknown) => {
+      let ordered = false;
+      const query: any = {
+        where: () => query,
+        orderBy: () => { ordered = true; return query; },
+        limit: async () => {
+          if (table === teamMembers) return membershipFound ? [{ teamId: 8 }] : [];
+          if (table === teamJiraBrowserSessions && ordered) {
+            const previous = [...sessionRows.values()].filter(row => row.status === "complete" && row.storageStateCiphertext && row.expiresAt > new Date()).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+            return previous ? [{ ciphertext: previous.storageStateCiphertext }] : [];
+          }
+          if (table === teamJiraBrowserSessions && latestSessionId) {
+            const row = sessionRows.get(latestSessionId);
+            return row ? [{ ...row }] : [];
+          }
+          return [];
+        },
+      };
+      return query;
+    },
   }));
-  dbMock.insert.mockReturnValue({ values: vi.fn(async (value: Record<string, any>) => { storedSession = { ...value, createdAt: new Date(), updatedAt: new Date() }; }) });
-  dbMock.update.mockReturnValue({ set: (values: Record<string, any>) => ({ where: vi.fn(async () => { if (storedSession) storedSession = { ...storedSession, ...values }; }) }) });
+  dbMock.insert.mockReturnValue({ values: vi.fn(async (value: Record<string, any>) => {
+    latestSessionId = value.id;
+    sessionRows.set(value.id, { ...value, createdAt: new Date(), updatedAt: new Date() });
+  }) });
+  dbMock.update.mockReturnValue({ set: (values: Record<string, any>) => ({ where: vi.fn(async () => {
+    if (latestSessionId) {
+      const row = sessionRows.get(latestSessionId);
+      if (row) sessionRows.set(latestSessionId, { ...row, ...values });
+    }
+  }) }) });
   dbMock.delete.mockReturnValue({ where: vi.fn(async () => undefined) });
 }
 
 function setupBrowser() {
   contextCloseMock.mockResolvedValue(undefined);
   browserCloseMock.mockResolvedValue(undefined);
-  mfaActive = false;
-  mfaPollCount = 0;
-  loginClickCount = 0;
-  const locator = (selector: string) => ({
-    first: () => locator(selector),
-    isVisible: vi.fn(async () => selector.includes("idDiv_SAOTCAS_Title") ? mfaActive : true),
-    allTextContents: vi.fn(async () => mfaActive ? ["Use this number to sign in: 42"] : []),
-    innerText: vi.fn(async () => mfaActive ? "Approve the sign-in request and enter the number 42" : ""),
-    fill: fillMock,
-    click: vi.fn(async () => {
-      if (selector.includes("button[type='submit']")) {
-        loginClickCount += 1;
-        if (loginClickCount === 2) mfaActive = true;
-      }
-    }),
+  screenshotMock.mockResolvedValue(Buffer.from("mock-screen"));
+  storageStateMock.mockResolvedValue({ cookies: [{ name: "session", value: "secret-cookie" }], origins: [] });
+  gotoMock.mockImplementation(async (url: string) => { currentUrl = url; });
+  clickMock.mockResolvedValue(undefined);
+  keyMock.mockResolvedValue(undefined);
+  textMock.mockResolvedValue(undefined);
+  wheelMock.mockResolvedValue(undefined);
+  const locator = () => ({
+    first: () => locator(),
     waitFor: vi.fn(async () => undefined),
     evaluateAll: vi.fn(async () => requestRows),
   });
   const page = {
     goto: gotoMock,
     locator,
-    waitForTimeout: vi.fn(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10));
-      if (mfaActive && ++mfaPollCount >= 2) mfaActive = false;
-    }),
-    url: () => mfaActive ? "https://login.microsoftonline.com/common/login" : "https://example.atlassian.net/servicedesk/customer/user/requests",
+    url: () => currentUrl,
+    screenshot: screenshotMock,
+    mouse: { click: clickMock, wheel: wheelMock },
+    keyboard: { press: keyMock, insertText: textMock },
   };
-  const context = { newPage: vi.fn(async () => page), close: contextCloseMock };
+  const context = { newPage: vi.fn(async () => page), close: contextCloseMock, storageState: storageStateMock };
   const browser = { newContext: vi.fn(async () => context), close: browserCloseMock };
   launchMock.mockResolvedValue(browser);
   return { page, context, browser };
 }
 
 async function waitForStatus(userId: number, teamId: number, sessionId: string, expected: string) {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
     const result = await getJsmBrowserLoginStatus(userId, teamId, sessionId);
     if (result.status === expected) return result;
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -89,15 +103,21 @@ async function waitForStatus(userId: number, teamId: number, sessionId: string, 
 
 beforeEach(() => {
   membershipFound = true;
-  storedSession = null;
+  latestSessionId = null;
+  currentUrl = "https://example.atlassian.net/login";
+  sessionRows.clear();
   vi.clearAllMocks();
+  vi.stubEnv("MANUS_JWT_SECRET", "test-only-secret-with-at-least-thirty-two-bytes");
   configureDb();
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllEnvs();
+});
 
-describe("Jira browser MFA session", () => {
-  it("extracts portal requests and a Microsoft number-matching code", () => {
+describe("Jira assisted browser login", () => {
+  it("extracts portal requests from table rows", () => {
     expect(extractJsmRequestRows([
       ["TICKET-315945", "Acesso ao sistema", "Em andamento", "Ana Souza", "07/12/2026"],
       ["Sem referência", "Linha inválida"],
@@ -106,48 +126,71 @@ describe("Jira browser MFA session", () => {
       { issueKey: "TICKET-315945", summary: "Acesso ao sistema", status: "Em andamento", reporter: "Ana Souza", createdAt: "07/12/2026" },
       { issueKey: "TICKET-315946", summary: "Pedido de acesso", status: "Aberto", reporter: "Carlos", createdAt: "06/12/2026" },
     ]);
-    expect(extractMicrosoftAuthenticatorNumber(["Approve sign-in; enter number 42"])).toBe("42");
-    expect(extractMicrosoftAuthenticatorNumber(["No challenge number appears here"])).toBeNull();
   });
 
-  it("keeps the mocked browser open for number matching, then returns requests after approval", async () => {
-    setupBrowser();
-    const started = await startJsmBrowserLogin(3, 8, "user@example.com", "session-secret", "https://example.atlassian.net");
-    const waiting = await waitForStatus(3, 8, started.sessionId, "awaiting_approval");
-    expect(waiting.challengeNumber).toBe("42");
+  it("keeps an authenticated headed browser open for interaction and stores its state encrypted after login", async () => {
+    const { page, browser } = setupBrowser();
+    const started = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
+    const waiting = await waitForStatus(3, 8, started.sessionId, "awaiting_login");
+    expect(waiting.status).toBe("awaiting_login");
+    expect(launchMock).toHaveBeenCalledWith({ headless: false, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+    expect(gotoMock).toHaveBeenCalledWith("https://example.atlassian.net/login", expect.any(Object));
     expect(contextCloseMock).not.toHaveBeenCalled();
     expect(browserCloseMock).not.toHaveBeenCalled();
 
-    const completed = await waitForStatus(3, 8, started.sessionId, "complete");
+    const screen = await getJsmBrowserLoginScreen(3, 8, started.sessionId);
+    expect(screen.image).toBe(Buffer.from("mock-screen").toString("base64"));
+    await interactWithJsmBrowser(3, 8, started.sessionId, { type: "click", x: 300, y: 250 });
+    await interactWithJsmBrowser(3, 8, started.sessionId, { type: "key", key: "Enter" });
+    await interactWithJsmBrowser(3, 8, started.sessionId, { type: "text", text: "user@example.com" });
+    await interactWithJsmBrowser(3, 8, started.sessionId, { type: "scroll", deltaX: 0, deltaY: 200 });
+    expect(page.mouse.click).toHaveBeenCalledWith(300, 250);
+    expect(page.keyboard.press).toHaveBeenCalledWith("Enter");
+    expect(page.keyboard.insertText).toHaveBeenCalledWith("user@example.com");
+    expect(page.mouse.wheel).toHaveBeenCalledWith(0, 200);
+
+    await expect(finishJsmBrowserLogin(3, 8, started.sessionId)).resolves.toEqual({ complete: true, requests: 1 });
+    const completed = await getJsmBrowserLoginStatus(3, 8, started.sessionId);
+    expect(completed.status).toBe("complete");
     expect(completed.requests).toEqual([{ issueKey: "TICKET-315945", summary: "Cannot access portal", status: "Open", reporter: "Ricardo", createdAt: "07/12/2026" }]);
-    expect(fillMock).toHaveBeenCalledWith("user@example.com");
-    expect(fillMock).toHaveBeenCalledWith("session-secret");
-    expect(gotoMock).toHaveBeenNthCalledWith(1, "https://example.atlassian.net/login", expect.any(Object));
-    expect(gotoMock).toHaveBeenNthCalledWith(2, "https://example.atlassian.net/servicedesk/customer/user/requests", expect.any(Object));
+    const stored = sessionRows.get(started.sessionId);
+    expect(stored?.storageStateCiphertext).toBeTruthy();
+    expect(stored?.storageStateCiphertext).not.toContain("secret-cookie");
+    expect(JSON.parse(decryptTeamJiraSecret(stored!.storageStateCiphertext))).toEqual({ cookies: [{ name: "session", value: "secret-cookie" }], origins: [] });
     expect(contextCloseMock).toHaveBeenCalledOnce();
     expect(browserCloseMock).toHaveBeenCalledOnce();
+
+    const nextSession = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
+    await waitForStatus(3, 8, nextSession.sessionId, "complete");
+    expect(launchMock).toHaveBeenNthCalledWith(2, { headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+    expect(browser.newContext).toHaveBeenLastCalledWith({
+      storageState: { cookies: [{ name: "session", value: "secret-cookie" }], origins: [] },
+      viewport: { width: 1280, height: 800 },
+    });
   });
 
   it("rejects non-Atlassian origins before launching a browser", async () => {
-    await expect(startJsmBrowserLogin(3, 8, "user@example.com", "secret", "https://attacker.example")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(startJsmBrowserLogin(3, 8, "https://attacker.example")).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(launchMock).not.toHaveBeenCalled();
   });
 
   it("does not start a browser for a user who is not a group member", async () => {
     membershipFound = false;
-    await expect(startJsmBrowserLogin(3, 8, "user@example.com", "secret", "https://example.atlassian.net")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(startJsmBrowserLogin(3, 8, "https://example.atlassian.net")).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(launchMock).not.toHaveBeenCalled();
   });
 
-  it("only returns status to the owning member and expires an overdue session", async () => {
+  it("only returns browser screenshots to the owning member and expires an overdue login", async () => {
     setupBrowser();
-    const started = await startJsmBrowserLogin(3, 8, "user@example.com", "secret", "https://example.atlassian.net");
-    await waitForStatus(3, 8, started.sessionId, "complete");
+    const started = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
+    await waitForStatus(3, 8, started.sessionId, "awaiting_login");
     membershipFound = false;
-    await expect(getJsmBrowserLoginStatus(4, 8, started.sessionId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(getJsmBrowserLoginScreen(4, 8, started.sessionId)).rejects.toMatchObject({ code: "NOT_FOUND" });
 
     membershipFound = true;
-    storedSession = { ...storedSession, status: "awaiting_approval", expiresAt: new Date(Date.now() - 1), challengeNumber: "42" };
-    await expect(getJsmBrowserLoginStatus(3, 8, started.sessionId)).resolves.toMatchObject({ status: "expired", challengeNumber: null });
+    const row = sessionRows.get(started.sessionId)!;
+    sessionRows.set(started.sessionId, { ...row, expiresAt: new Date(Date.now() - 1) });
+    await expect(getJsmBrowserLoginStatus(3, 8, started.sessionId)).resolves.toMatchObject({ status: "expired" });
+    expect(contextCloseMock).toHaveBeenCalledOnce();
   });
 });

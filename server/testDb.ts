@@ -35,6 +35,8 @@ export async function createPgliteTestDb(): Promise<TestDatabase> {
     await client.exec(teamJiraServiceRequestsMigration.replace(/--> statement-breakpoint/g, ""));
     const teamJiraBrowserMfaMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0012_team_jira_browser_mfa_sessions.sql"), "utf8");
     await client.exec(teamJiraBrowserMfaMigration.replace(/--> statement-breakpoint/g, ""));
+    const teamJiraBrowserStorageMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0013_team_jira_browser_storage_state.sql"), "utf8");
+    await client.exec(teamJiraBrowserStorageMigration.replace(/--> statement-breakpoint/g, ""));
     const database = drizzle(client, { schema });
     installDbForTests(database as unknown as TestDatabase, () => client.close());
     return database as unknown as TestDatabase;

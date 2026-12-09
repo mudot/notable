@@ -85,6 +85,20 @@
       "when": 1796684679991,
       "tag": "0011_team_jira_service_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796776506502,
+      "tag": "0012_team_jira_browser_mfa_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796776506503,
+      "tag": "0013_team_jira_browser_storage_state",
+      "breakpoints": true
     }
   ]
 }
