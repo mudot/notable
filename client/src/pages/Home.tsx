@@ -110,13 +110,17 @@ export default function Home() {
     finally { setAuthBusy(false); }
   };
 
-  const refresh = () => { void utils.task.list.invalidate(); void utils.category.list.invalidate(); };
-  const createTask = trpc.task.create.useMutation({ onError: error => toast.error(error.message) });
+  const refresh = async () => {
+    await boardQuery.refetch();
+    await utils.task.list.invalidate();
+    await utils.category.list.invalidate();
+  };
+  const createTask = trpc.task.create.useMutation({ onSuccess: () => refresh(), onError: error => toast.error(error.message) });
   const createInitialSubtasks = trpc.subtask.createMany.useMutation({ onError: error => toast.error(error.message) });
-  const createMany = trpc.task.createMany.useMutation({ onSuccess: result => { refresh(); setBulkOpen(false); setBatchAdded(result.count); setLocation("/"); setView("today"); setFilterGroup("Tudo"); toast.success(`${result.count} tarefas adicionadas.`); }, onError: error => toast.error(error.message) });
+  const createMany = trpc.task.createMany.useMutation({ onSuccess: async result => { await refresh(); setBulkOpen(false); setBatchAdded(result.count); setLocation("/"); setView("today"); setFilterGroup("Tudo"); toast.success(`${result.count} tarefas adicionadas.`); }, onError: error => toast.error(error.message) });
   const createImageUpload = trpc.attachment.createUploadUrl.useMutation();
   const confirmImageUpload = trpc.attachment.confirm.useMutation();
-  const updateTask = trpc.task.update.useMutation({ onSuccess: () => { refresh(); setEditing(undefined); toast.success("Alterações salvas."); }, onError: error => toast.error(error.message) });
+  const updateTask = trpc.task.update.useMutation({ onSuccess: async () => { await refresh(); setEditing(undefined); toast.success("Alterações salvas."); }, onError: error => toast.error(error.message) });
   const deleteTask = trpc.task.delete.useMutation({
     onMutate: async ({ id }) => {
       await utils.task.list.cancel();
@@ -124,7 +128,7 @@ export default function Home() {
       utils.task.list.setData(undefined, current => current?.filter(task => task.id !== id));
       return { previous };
     },
-    onSuccess: () => { refresh(); setEditing(undefined); toast.success("Tarefa excluída."); },
+    onSuccess: async () => { await refresh(); setEditing(undefined); toast.success("Tarefa excluída."); },
     onError: (error, _variables, context) => {
       if (context?.previous) utils.task.list.setData(undefined, context.previous);
       else void utils.task.list.invalidate();
