@@ -1,10 +1,10 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
-import { categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
+import { taskBoards, taskBoardColumns, categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
 import { disconnectGoogleCalendar, getCalendarConnectionStatus, importGoogleEventAsTask, listCalendarMappings, listExternalGoogleCalendarEvents, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
@@ -264,6 +264,71 @@ export const appRouter = router({
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(() => ({ success: true } as const)),
+  }),
+  taskBoard: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await database();
+      return db.transaction(async tx => {
+        let [board] = await tx.select().from(taskBoards).where(eq(taskBoards.ownerId, ctx.user.id)).limit(1);
+        if (!board) {
+          [board] = await tx.insert(taskBoards).values({ ownerId: ctx.user.id, name: "Meu quadro" }).onConflictDoNothing({ target: taskBoards.ownerId }).returning();
+          if (!board) [board] = await tx.select().from(taskBoards).where(eq(taskBoards.ownerId, ctx.user.id)).limit(1);
+        }
+        let columns = await tx.select().from(taskBoardColumns).where(eq(taskBoardColumns.boardId, board.id)).orderBy(asc(taskBoardColumns.position));
+        if (!columns.length) {
+          await tx.insert(taskBoardColumns).values([
+            { boardId: board.id, name: "A fazer", position: 0, status: "todo", color: "#8B7CE8" },
+            { boardId: board.id, name: "Em andamento", position: 1, status: "in_progress", color: "#E9A54B" },
+            { boardId: board.id, name: "Concluídas", position: 2, status: "done", color: "#58A8A0" },
+          ]).onConflictDoNothing();
+          columns = await tx.select().from(taskBoardColumns).where(eq(taskBoardColumns.boardId, board.id)).orderBy(asc(taskBoardColumns.position));
+        }
+        for (const column of columns) if (column.status) await tx.update(tasks).set({ columnId: column.id }).where(and(eq(tasks.userId, ctx.user.id), eq(tasks.status, column.status), isNull(tasks.columnId)));
+        return { ...board, columns };
+      });
+    }),
+    create: protectedProcedure.input(z.object({ name: z.string().trim().min(1).max(120) })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      const [existing] = await db.select().from(taskBoards).where(eq(taskBoards.ownerId, ctx.user.id)).limit(1);
+      if (existing) {
+        const [renamed] = await db.update(taskBoards).set({ name: input.name }).where(and(eq(taskBoards.id, existing.id), eq(taskBoards.ownerId, ctx.user.id))).returning();
+        return renamed;
+      }
+      const [board] = await db.insert(taskBoards).values({ ownerId: ctx.user.id, name: input.name }).returning();
+      return board;
+    }),
+    createColumn: protectedProcedure.input(z.object({ name: z.string().trim().min(1).max(80), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#8B7CE8") })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      const [board] = await db.select().from(taskBoards).where(eq(taskBoards.ownerId, ctx.user.id)).limit(1);
+      if (!board) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Carregue o quadro antes de criar colunas." });
+      const existing = await db.select({ id: taskBoardColumns.id }).from(taskBoardColumns).where(eq(taskBoardColumns.boardId, board.id));
+      const [column] = await db.insert(taskBoardColumns).values({ boardId: board.id, name: input.name, position: existing.length, color: input.color, status: null }).returning();
+      return column;
+    }),
+    moveTask: protectedProcedure.input(z.object({ taskId: z.number().int().positive(), columnId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      return db.transaction(async tx => {
+        const [column] = await tx.select({ id: taskBoardColumns.id, status: taskBoardColumns.status }).from(taskBoardColumns).innerJoin(taskBoards, eq(taskBoardColumns.boardId, taskBoards.id)).where(and(eq(taskBoardColumns.id, input.columnId), eq(taskBoards.ownerId, ctx.user.id))).limit(1);
+        if (!column) throw new TRPCError({ code: "NOT_FOUND", message: "Coluna não encontrada." });
+        const [task] = await tx.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, input.taskId), eq(tasks.userId, ctx.user.id))).limit(1);
+        if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+        await tx.update(tasks).set({ columnId: column.id, ...(column.status ? { status: column.status } : {}) }).where(and(eq(tasks.id, task.id), eq(tasks.userId, ctx.user.id)));
+        return { success: true };
+      });
+    }),
+    reorderColumns: protectedProcedure.input(z.object({ columnIds: z.array(z.number().int().positive()).min(1).max(40) })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      const [board] = await db.select({ id: taskBoards.id }).from(taskBoards).where(eq(taskBoards.ownerId, ctx.user.id)).limit(1);
+      if (!board) throw new TRPCError({ code: "NOT_FOUND", message: "Quadro não encontrado." });
+      const owned = await db.select({ id: taskBoardColumns.id }).from(taskBoardColumns).where(eq(taskBoardColumns.boardId, board.id));
+      if (owned.length !== input.columnIds.length || new Set(input.columnIds).size !== owned.length || input.columnIds.some(id => !owned.some(col => col.id === id))) throw new TRPCError({ code: "BAD_REQUEST", message: "A ordem enviada não corresponde às colunas do quadro." });
+      await db.transaction(async tx => {
+        const offset = owned.length + 100;
+        for (const [position, id] of input.columnIds.entries()) await tx.update(taskBoardColumns).set({ position: position + offset }).where(and(eq(taskBoardColumns.id, id), eq(taskBoardColumns.boardId, board.id)));
+        for (const [position, id] of input.columnIds.entries()) await tx.update(taskBoardColumns).set({ position }).where(and(eq(taskBoardColumns.id, id), eq(taskBoardColumns.boardId, board.id)));
+      });
+      return { success: true };
+    }),
   }),
   task: router({
     improveContent: protectedProcedure.input(z.object({ text: z.string().trim().min(1).max(12000) })).mutation(async ({ input }) => {

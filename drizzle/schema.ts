@@ -265,10 +265,27 @@ export const categories = pgTable("categories", {
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerIdx: index("categories_user_id_idx").on(table.userId) }));
 
+export const taskBoards = pgTable("task_boards", {
+  id: serial("id").primaryKey(),
+  ownerId: integer("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 120 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({ ownerUnique: uniqueIndex("task_boards_owner_unique").on(table.ownerId) }));
+
+export const taskBoardColumns = pgTable("task_board_columns", {
+  id: serial("id").primaryKey(),
+  boardId: integer("board_id").notNull().references(() => taskBoards.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 80 }).notNull(),
+  position: integer("position").notNull(),
+  color: varchar("color", { length: 7 }).notNull().default("#8B7CE8"),
+  status: taskStatusEnum("status"),
+}, table => ({ boardPositionUnique: uniqueIndex("task_board_columns_board_position_unique").on(table.boardId, table.position), boardIdx: index("task_board_columns_board_id_idx").on(table.boardId) }));
+
 export const tasks = pgTable("tasks", {
   id: serial("id").primaryKey(),
   userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   categoryId: integer("categoryId").references(() => categories.id, { onDelete: "set null" }),
+  columnId: integer("columnId").references(() => taskBoardColumns.id, { onDelete: "set null" }),
   title: varchar("title", { length: 240 }).notNull(),
   description: text("description"),
   contentJson: jsonb("contentJson").$type<Record<string, unknown> | null>(),
