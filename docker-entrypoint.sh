@@ -24,7 +24,13 @@ if [ "$ready" -ne 1 ]; then
 fi
 echo "[container] Xvfb pronto: :99 (1024x768x16)"
 
-x11vnc -display :99 -localhost -rfbport 5900 -nopw -forever -shared -noxdamage -wait 10 -defer 10 -compresslevel 9 -quality 30 -quiet >/tmp/x11vnc.log 2>&1 &
+echo "[container] Opções de compressão/qualidade anunciadas pelo x11vnc:"
+if x11vnc -opts 2>&1 | grep -E 'compresslevel|quality'; then
+  :
+else
+  echo "[container] Esta build não anuncia compresslevel/quality; serão usadas as predefinições."
+fi
+x11vnc -display :99 -forever -shared -rfbport 5900 -localhost -nopw -quiet >/tmp/x11vnc.log 2>&1 &
 VNC_PID=$!
 ready=0
 for _ in $(seq 1 20); do
