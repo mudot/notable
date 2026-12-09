@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "../../../server/routers";
-import JiraNoVncStream from "@/components/JiraNoVncStream";
+import JiraBrowserScreencast from "@/components/JiraBrowserScreencast";
 import { TEAM_EXTENSION_CATALOG, isTeamExtensionId, type TeamExtensionId } from "../../../shared/teamExtensions";
 
 type Outputs = inferRouterOutputs<AppRouter>;
@@ -535,7 +535,7 @@ function TeamJiraBrowserLogin({ teamId, jiraUrl }: { teamId: number; jiraUrl: st
     <p>O navegador remoto transmite a sessão em tempo real por uma ligação WebSocket autenticada. Use a janela para escolher o provedor e concluir o MFA. A sessão expira após 10 minutos.</p>
     {!jiraUrl.trim() && <label className="field-label">URL do site Jira Cloud<input type="url" required maxLength={512} placeholder="https://sua-empresa.atlassian.net" value={siteUrl} onChange={event => setSiteUrl(event.target.value)}/></label>}
     {!sessionId && <button type="button" className="button-primary" disabled={start.isPending || !siteUrl.trim()} onClick={() => start.mutate({ teamId, jiraUrl: siteUrl.trim() })}><Link2 size={15}/>{start.isPending ? "A abrir navegador seguro…" : "Abrir navegador de login"}</button>}
-    {sessionId && status.data?.status === "awaiting_login" && <section className="jira-remote-browser" aria-label="Janela remota de autenticação Atlassian"><p>O ecrã é transmitido em tempo real. Clique na janela para focar e digite normalmente.</p>{streamTicket ? <JiraNoVncStream ticket={streamTicket}/> : <p className="groups-loading" role="status"><LoaderCircle size={16} className="spin"/>A estabelecer transmissão segura…</p>}<button type="button" className="button-primary" disabled={finish.isPending} onClick={() => finish.mutate({ teamId, sessionId })}><Check size={15}/>{finish.isPending ? "A confirmar login…" : "Concluir login e guardar sessão"}</button><small>A janela expira após 10 minutos. A API Token/OAuth continua disponível como método recomendado.</small></section>}
+    {sessionId && status.data?.status === "awaiting_login" && <section className="jira-remote-browser" aria-label="Janela remota de autenticação Atlassian"><p>O ecrã é transmitido em tempo real. Clique na janela para focar e digite normalmente.</p>{streamTicket ? <JiraBrowserScreencast ticket={streamTicket}/> : <p className="groups-loading" role="status"><LoaderCircle size={16} className="spin"/>A estabelecer transmissão segura…</p>}<button type="button" className="button-primary" disabled={finish.isPending} onClick={() => finish.mutate({ teamId, sessionId })}><Check size={15}/>{finish.isPending ? "A confirmar login…" : "Concluir login e guardar sessão"}</button><small>A janela expira após 10 minutos. A API Token/OAuth continua disponível como método recomendado.</small></section>}
     {sessionId && status.data?.status === "starting" && <p className="groups-loading" role="status"><LoaderCircle size={16} className="spin"/>A preparar a autenticação segura…</p>}
     {sessionId && status.isError && <div className="group-inline-error" role="alert">{status.error.message}</div>}
     {sessionId && (status.data?.status === "failed" || status.data?.status === "expired") && <div className="group-inline-error" role="alert">{status.data.errorMessage}</div>}

@@ -1,18 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { teamJiraBrowserSessions, teamMembers } from "../drizzle/schema";
 
-const { dbMock, launchMock, contextCloseMock, browserCloseMock, screenshotMock, storageStateMock, gotoMock, clickMock, keyMock, textMock, wheelMock, sessionRows } = vi.hoisted(() => ({
+const { dbMock, launchMock, contextCloseMock, browserCloseMock, cdpMock, storageStateMock, gotoMock, sessionRows } = vi.hoisted(() => ({
   dbMock: { select: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn() },
   launchMock: vi.fn(),
   contextCloseMock: vi.fn(),
   browserCloseMock: vi.fn(),
-  screenshotMock: vi.fn(),
+  cdpMock: { on: vi.fn(), send: vi.fn(async () => undefined), detach: vi.fn(async () => undefined) },
   storageStateMock: vi.fn(),
   gotoMock: vi.fn(),
-  clickMock: vi.fn(),
-  keyMock: vi.fn(),
-  textMock: vi.fn(),
-  wheelMock: vi.fn(),
   sessionRows: new Map<string, Record<string, any>>(),
 }));
 
@@ -66,13 +62,9 @@ function configureDb() {
 function setupBrowser() {
   contextCloseMock.mockResolvedValue(undefined);
   browserCloseMock.mockResolvedValue(undefined);
-  screenshotMock.mockResolvedValue(Buffer.from("mock-screen"));
+  cdpMock.on.mockReset(); cdpMock.send.mockClear(); cdpMock.detach.mockClear();
   storageStateMock.mockResolvedValue({ cookies: [{ name: "session", value: "secret-cookie" }], origins: [] });
   gotoMock.mockImplementation(async (url: string) => { currentUrl = url; });
-  clickMock.mockResolvedValue(undefined);
-  keyMock.mockResolvedValue(undefined);
-  textMock.mockResolvedValue(undefined);
-  wheelMock.mockResolvedValue(undefined);
   const locator = () => ({
     first: () => locator(),
     waitFor: vi.fn(async () => undefined),
@@ -82,11 +74,9 @@ function setupBrowser() {
     goto: gotoMock,
     locator,
     url: () => currentUrl,
-    screenshot: screenshotMock,
-    mouse: { click: clickMock, wheel: wheelMock },
-    keyboard: { press: keyMock, insertText: textMock },
   };
-  const context = { newPage: vi.fn(async () => page), close: contextCloseMock, storageState: storageStateMock };
+  const context = { newPage: vi.fn(async () => page), close: contextCloseMock, storageState: storageStateMock, newCDPSession: vi.fn(async () => cdpMock) };
+  (page as any).context = () => context;
   const browser = { newContext: vi.fn(async () => context), close: browserCloseMock };
   launchMock.mockResolvedValue(browser);
   return { page, context, browser };
@@ -137,12 +127,11 @@ describe("Jira assisted browser login", () => {
     const waiting = await waitForStatus(3, 8, started.sessionId, "awaiting_login");
     expect(waiting.status).toBe("awaiting_login");
     expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({
-      headless: false,
-      args: ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"],
-      env: expect.objectContaining({ DISPLAY: ":99" }),
+      headless: true,
+      args: expect.arrayContaining(["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox"]),
     }));
-    expect(logSpy).toHaveBeenCalledWith("[Playwright] Chromium iniciado");
     logSpy.mockRestore();
+    expect(cdpMock.send).toHaveBeenCalledWith("Page.startScreencast", { format: "jpeg", quality: 40, maxWidth: 1024, maxHeight: 768 });
     expect(gotoMock).toHaveBeenCalledWith("https://example.atlassian.net/login", expect.any(Object));
     expect(contextCloseMock).not.toHaveBeenCalled();
     expect(browserCloseMock).not.toHaveBeenCalled();
@@ -165,7 +154,7 @@ describe("Jira assisted browser login", () => {
 
     const nextSession = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
     await waitForStatus(3, 8, nextSession.sessionId, "complete");
-    expect(launchMock).toHaveBeenNthCalledWith(2, { headless: true, args: ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"] });
+    expect(launchMock).toHaveBeenNthCalledWith(2, { headless: true, args: expect.arrayContaining(["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox"]) });
     expect(browser.newContext).toHaveBeenLastCalledWith({
       storageState: { cookies: [{ name: "session", value: "secret-cookie" }], origins: [] },
       viewport: { width: 1024, height: 768 },
@@ -183,7 +172,7 @@ describe("Jira assisted browser login", () => {
     const started = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
     const failed = await waitForStatus(3, 8, started.sessionId, "failed");
     expect(failed.errorMessage).toContain("launching_chromium");
-    expect(logSpy).toHaveBeenCalledWith("[Jira browser] Falha ao preparar login:", expect.objectContaining({ stage: "launching_chromium", detail: expect.stringContaining("[url]") }));
+    expect(logSpy).toHaveBeenCalledWith("[Jira browser] Falha ao preparar login:", expect.objectContaining({ stage: "launching_chromium_headless", detail: expect.stringContaining("[url]") }));
     expect(JSON.stringify(logSpy.mock.calls)).not.toContain("session=secret");
     logSpy.mockRestore();
   });

@@ -28,9 +28,6 @@ importers:
       '@jg-stevan/scanner-core':
         specifier: 0.4.1
         version: 0.4.1(zustand@5.1.0(@types/react@19.2.1)(react@19.2.1)(use-sync-external-store@1.6.0(react@19.2.1)))
-      '@novnc/novnc':
-        specifier: ^1.7.0
-        version: 1.7.0
       '@playwright/browser-chromium':
         specifier: ^1.65.2
         version: 1.65.2
@@ -1230,9 +1227,6 @@ packages:
 
   '@mermaid-js/parser@1.2.1':
     resolution: {integrity: sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw==}
-
-  '@novnc/novnc@1.7.0':
-    resolution: {integrity: sha512-ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==}
 
   '@playwright/browser-chromium@1.65.2':
     resolution: {integrity: sha512-hjXG+eNe/bzLTNoxjQazq41AmtI/IpNh4sOmaKSQToXgwSL7xT+rZjaKXYaKIVc4FMnMrk1yJOhHs8IFVeLB6w==}
@@ -5524,8 +5518,6 @@ snapshots:
   '@mermaid-js/parser@1.2.1':
     dependencies:
       '@chevrotain/types': 11.1.2
-
-  '@novnc/novnc@1.7.0': {}
 
   '@playwright/browser-chromium@1.65.2':
     dependencies:

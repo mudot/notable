@@ -178,7 +178,15 @@ export const appRouter = router({
       syncRequests: protectedProcedure.input(z.object({ teamId: z.number().int().positive() })).mutation(({ ctx, input }) => syncServiceDeskUpdates(ctx.user.id,input.teamId)),
       startBrowserLogin: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), jiraUrl: z.string().trim().url().max(512) })).mutation(({ ctx, input }) => startJsmBrowserLogin(ctx.user.id, input.teamId, input.jiraUrl)),
       browserLoginStatus: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), sessionId: z.string().uuid() })).query(({ ctx, input }) => getJsmBrowserLoginStatus(ctx.user.id, input.teamId, input.sessionId)),
-      browserStreamTicket: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), sessionId: z.string().uuid() })).mutation(({ ctx, input }) => createJsmBrowserStreamTicket(ctx.user.id, input.teamId, input.sessionId)),
+      browserStreamTicket: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), sessionId: z.string().uuid() })).mutation(async ({ ctx, input }) => {
+        try {
+          return await createJsmBrowserStreamTicket(ctx.user.id, input.teamId, input.sessionId);
+        } catch (error) {
+          if (error instanceof TRPCError) throw error;
+          console.error("[Jira browser stream] Falha ao emitir ticket:", { name: error instanceof Error ? error.name : "UnknownError" });
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível iniciar a transmissão segura do navegador." });
+        }
+      }),
       finishBrowserLogin: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), sessionId: z.string().uuid() })).mutation(({ ctx, input }) => finishJsmBrowserLogin(ctx.user.id, input.teamId, input.sessionId)),
       importIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), issueKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => importTeamJiraIssue(ctx.user.id, input.teamId, input.issueKey)),
       createIssue: protectedProcedure.input(z.object({ teamId: z.number().int().positive(), taskId: z.number().int().positive(), projectKey: z.string().min(1).max(64) })).mutation(({ ctx, input }) => createJiraIssueFromTeamTask(ctx.user.id, input.teamId, input.taskId, input.projectKey)),

@@ -1,7 +1,6 @@
 import "dotenv/config";
 import express from "express";
 import { createServer } from "http";
-import { connect as connectTcp } from "net";
 import { WebSocketServer } from "ws";
 import { Agent, setGlobalDispatcher } from "undici";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
@@ -13,7 +12,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { registerScannerUploadRoute } from "../scanUploadRoute";
-import { consumeJsmBrowserStreamTicket, isJsmBrowserSessionActive, releaseJsmBrowserStream } from "../teamJiraBrowserService";
+import { attachJsmBrowserFrameSink, consumeJsmBrowserStreamTicket, detachJsmBrowserFrameSink, dispatchJsmBrowserInput, isJsmBrowserSessionActive, releaseJsmBrowserStream } from "../teamJiraBrowserService";
 
 setGlobalDispatcher(new Agent({
   headersTimeout: 120_000,
@@ -40,21 +39,38 @@ async function startServer() {
     if (!stream) { console.warn("[Jira browser stream] Ligação recusada: ticket inválido, expirado ou já utilizado"); socket.destroy(); return; }
     const forwardedProto = request.headers["x-forwarded-proto"]?.toString().split(",")[0]?.trim();
     const websocketScheme = forwardedProto === "https" ? "wss" : "ws";
-    console.info("[Jira browser stream] Ticket aceite; a ligar ao VNC local:", {
+    console.info("[Jira browser stream] Ticket aceite; a ligar ao screencast CDP:", {
       teamId: stream.teamId,
       userId: stream.userId,
       websocketUrl: `${websocketScheme}://${request.headers.host}${url.pathname}`,
       playwrightSessionStatus: isJsmBrowserSessionActive(stream.sessionId) ? "active" : "inactive",
     });
     streamServer.handleUpgrade(request, socket, head, ws => {
-      const vnc = connectTcp(Number(process.env.JIRA_VNC_PORT || 5900), "127.0.0.1");
-      const release = () => releaseJsmBrowserStream(stream.sessionId);
-      vnc.on("data", data => { if (ws.readyState === ws.OPEN) ws.send(data, { binary: true }); });
-      ws.on("message", (data, binary) => { if (binary && !vnc.destroyed) vnc.write(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer)); });
-      ws.on("close", () => { release(); vnc.destroy(); });
-      ws.on("error", () => { release(); vnc.destroy(); });
-      vnc.on("error", error => { console.error("[Jira browser stream] Falha ao ligar a 127.0.0.1:5900:", error.message); release(); ws.close(1011, "VNC indisponível"); });
-      vnc.on("close", () => { release(); if (ws.readyState === ws.OPEN) ws.close(1000, "Sessão encerrada"); });
+      const release = () => {
+        detachJsmBrowserFrameSink(stream.sessionId);
+        releaseJsmBrowserStream(stream.sessionId);
+      };
+      const attached = attachJsmBrowserFrameSink(stream.sessionId, data => {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "frame", data }));
+      });
+      if (!attached) {
+        release();
+        ws.close(1011, "Sessão do navegador indisponível");
+        return;
+      }
+      console.info("[Jira browser stream] Cliente CDP ligado:", { teamId: stream.teamId, userId: stream.userId });
+      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "ready" }));
+      ws.on("message", (data, binary) => {
+        if (binary) return;
+        let message: unknown;
+        try { message = JSON.parse(data.toString()); }
+        catch { return; }
+        void dispatchJsmBrowserInput(stream.sessionId, message).catch(error => {
+          console.error("[Jira browser stream] Falha ao encaminhar entrada CDP:", error instanceof Error ? error.name : "UnknownError");
+        });
+      });
+      ws.on("close", release);
+      ws.on("error", release);
     });
   });
   // Configure body parser with larger size limit for file uploads
@@ -91,6 +107,15 @@ async function startServer() {
       createContext,
     })
   );
+  app.use("/api", (error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(error);
+    console.error("[API] Falha não tratada:", {
+      method: req.method,
+      path: req.path,
+      name: error instanceof Error ? error.name : "UnknownError",
+    });
+    res.status(500).json({ error: "Ocorreu um erro interno ao processar o pedido." });
+  });
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
     await setupVite(app, server);

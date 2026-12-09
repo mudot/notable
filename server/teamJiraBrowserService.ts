@@ -1,17 +1,17 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright";
 import { teamJiraBrowserSessions, teamMembers } from "../drizzle/schema";
 import { decryptTeamJiraSecret, encryptTeamJiraSecret } from "./teamJiraService";
 import { getDb } from "./db";
 
 export type BrowserServiceRequest = { issueKey: string; summary: string; status: string; reporter: string; createdAt: string };
 export type BrowserLoginStatus = "starting" | "awaiting_login" | "awaiting_approval" | "complete" | "failed" | "expired";
-type ActiveBrowserSession = { browser: Browser; context: BrowserContext; page: Page; teamId: number; userId: number; timeout: NodeJS.Timeout; interactionQueue: Promise<void> };
+type ActiveBrowserSession = { browser: Browser; context: BrowserContext; page: Page; cdp: CDPSession; frameSink?: (data: string) => void; lastFrame?: string; teamId: number; userId: number; timeout: NodeJS.Timeout; interactionQueue: Promise<void> };
 const SCREEN_WIDTH = 1024;
 const SCREEN_HEIGHT = 768;
-const CHROMIUM_ARGS = ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"];
+const CHROMIUM_ARGS = ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox", "--single-process"];
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const SAVED_STATE_TTL_MS = 30 * 24 * 60 * 60_000;
 const SESSION_CLEANUP_AGE_MS = 24 * 60 * 60_000;
@@ -95,6 +95,8 @@ async function closeActiveSession(sessionId: string) {
   clearTimeout(active.timeout);
   activeBrowserSessions.delete(sessionId);
   await active.interactionQueue.catch(() => undefined);
+  await active.cdp.send("Page.stopScreencast").catch(() => undefined);
+  await active.cdp.detach().catch(() => undefined);
   await active.context.close().catch(() => undefined);
   await active.browser.close().catch(() => undefined);
 }
@@ -130,20 +132,33 @@ async function readPreviousStorageState(teamId: number, userId: number) {
   try { return JSON.parse(decryptTeamJiraSecret(saved.ciphertext)); } catch { return null; }
 }
 
-function setLoginTimeout(sessionId: string, userId: number, teamId: number, browser: Browser, context: BrowserContext, page: Page) {
+function setLoginTimeout(sessionId: string, userId: number, teamId: number, browser: Browser, context: BrowserContext, page: Page, cdp: CDPSession, lastFrame?: string) {
   const timeout = setTimeout(() => {
     void updateSession(sessionId, { status: "expired", challengeNumber: null, errorMessage: "O login manual expirou após 10 minutos. Inicie uma nova sessão." })
       .finally(() => closeActiveSession(sessionId));
   }, LOGIN_TIMEOUT_MS);
   timeout.unref?.();
-  activeBrowserSessions.set(sessionId, { browser, context, page, teamId, userId, timeout, interactionQueue: Promise.resolve() });
+  activeBrowserSessions.set(sessionId, { browser, context, page, cdp, teamId, userId, timeout, interactionQueue: Promise.resolve(), lastFrame });
 }
 
 async function runBrowserLogin(sessionId: string, userId: number, teamId: number, baseUrl: string, expiresAt: Date) {
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
   let stage = "loading_saved_state";
+  const logStage = (nextStage: string) => {
+    stage = nextStage;
+    const memory = process.memoryUsage();
+    console.info("[Jira browser] Etapa de arranque:", {
+      sessionId,
+      stage,
+      rssMiB: Math.round(memory.rss / 1024 / 1024),
+      heapUsedMiB: Math.round(memory.heapUsed / 1024 / 1024),
+    });
+  };
+  let firstFrameLogged = false;
+  let latestFrame: string | undefined;
   try {
+    logStage("loading_saved_state");
     const savedState = await readPreviousStorageState(teamId, userId);
     if (savedState) {
       try {
@@ -168,24 +183,54 @@ async function runBrowserLogin(sessionId: string, userId: number, teamId: number
       context = undefined;
     }
 
-    stage = "launching_chromium";
-    browser = await chromium.launch({ headless: false, args: CHROMIUM_ARGS, env: { ...process.env, DISPLAY: ":99" } });
-    console.log("[Playwright] Chromium iniciado");
-    stage = "creating_browser_context";
+    logStage("launching_chromium_headless");
+    browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
+    logStage("chromium_headless_started");
+    logStage("creating_browser_context");
     context = await browser.newContext({ viewport: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } });
-    stage = "creating_browser_page";
+    logStage("creating_browser_page");
     const page = await context.newPage();
-    stage = "navigating_to_jira_login";
+    logStage("navigating_to_jira_login");
     await page.goto(`${baseUrl}/login`, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    stage = "registering_active_session";
-    setLoginTimeout(sessionId, userId, teamId, browser, context, page);
+    logStage("jira_login_page_loaded");
+    logStage("creating_cdp_session");
+    const cdp = await page.context().newCDPSession(page);
+    logStage("cdp_session_created");
+    cdp.on("Page.screencastFrame", frame => {
+      latestFrame = frame.data;
+      const active = activeBrowserSessions.get(sessionId);
+      if (active) {
+        active.lastFrame = frame.data;
+        active.frameSink?.(frame.data);
+      }
+      if (!firstFrameLogged) {
+        firstFrameLogged = true;
+        console.info("[Jira browser] Primeiro frame CDP recebido:", { sessionId, encodedBytes: frame.data.length });
+      }
+      void cdp.send("Page.screencastFrameAck", { sessionId: frame.sessionId }).catch(error => {
+        console.warn("[Jira CDP] Não foi possível confirmar frame do screencast:", { sessionId, name: error instanceof Error ? error.name : "UnknownError" });
+      });
+    });
+    logStage("starting_cdp_screencast");
+    await cdp.send("Page.startScreencast", { format: "jpeg", quality: 40, maxWidth: SCREEN_WIDTH, maxHeight: SCREEN_HEIGHT });
+    logStage("cdp_screencast_started");
+    logStage("registering_active_session");
+    setLoginTimeout(sessionId, userId, teamId, browser, context, page, cdp, latestFrame);
     browser = undefined;
     context = undefined;
-    stage = "persisting_session_status";
+    logStage("persisting_session_status");
     await updateSession(sessionId, { status: "awaiting_login", challengeNumber: null, expiresAt, errorMessage: null });
   } catch (error) {
     const detail = error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "[url]").slice(0, 240) : "erro desconhecido";
-    console.error("[Jira browser] Falha ao preparar login:", { stage, name: error instanceof Error ? error.name : "UnknownError", detail });
+    const memory = process.memoryUsage();
+    console.error("[Jira browser] Falha ao preparar login:", {
+      sessionId,
+      stage,
+      name: error instanceof Error ? error.name : "UnknownError",
+      detail,
+      rssMiB: Math.round(memory.rss / 1024 / 1024),
+      heapUsedMiB: Math.round(memory.heapUsed / 1024 / 1024),
+    });
     await failSession(sessionId, `Não foi possível abrir o navegador de login (${stage}). Verifique os registos do servidor e tente novamente.`);
   } finally {
     await context?.close().catch(() => undefined);
@@ -257,6 +302,63 @@ export function consumeJsmBrowserStreamTicket(ticket: string) {
 }
 
 export function releaseJsmBrowserStream(sessionId: string) { streamingSessions.delete(sessionId); }
+
+export function attachJsmBrowserFrameSink(sessionId: string, sink: (data: string) => void) {
+  const active = activeBrowserSessions.get(sessionId);
+  if (!active) return false;
+  active.frameSink = sink;
+  if (active.lastFrame) sink(active.lastFrame);
+  return true;
+}
+
+export function detachJsmBrowserFrameSink(sessionId: string) {
+  const active = activeBrowserSessions.get(sessionId);
+  if (active) active.frameSink = undefined;
+}
+
+export async function dispatchJsmBrowserInput(sessionId: string, payload: unknown) {
+  const active = activeBrowserSessions.get(sessionId);
+  if (!active || !payload || typeof payload !== "object") return false;
+  const message = payload as Record<string, unknown>;
+  const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+  const modifiers = finite(message.modifiers) && Number.isInteger(message.modifiers) && message.modifiers >= 0 && message.modifiers <= 15 ? message.modifiers : 0;
+
+  if (message.type === "mouse") {
+    const eventType = message.eventType;
+    if (!(["mousePressed", "mouseReleased", "mouseMoved", "mouseWheel"] as unknown[]).includes(eventType) || !finite(message.x) || !finite(message.y)) return false;
+    const button = ["none", "left", "middle", "right"] .includes(String(message.button)) ? message.button as "none" | "left" | "middle" | "right" : "none";
+    const buttons = finite(message.buttons) && Number.isInteger(message.buttons) ? Math.max(0, Math.min(31, message.buttons)) : 0;
+    const clickCount = finite(message.clickCount) && Number.isInteger(message.clickCount) ? Math.max(1, Math.min(5, message.clickCount)) : 1;
+    const deltaX = finite(message.deltaX) ? Math.max(-2000, Math.min(2000, message.deltaX)) : 0;
+    const deltaY = finite(message.deltaY) ? Math.max(-2000, Math.min(2000, message.deltaY)) : 0;
+    await active.cdp.send("Input.dispatchMouseEvent", {
+      type: eventType as "mousePressed" | "mouseReleased" | "mouseMoved" | "mouseWheel",
+      x: Math.max(0, Math.min(SCREEN_WIDTH, message.x)),
+      y: Math.max(0, Math.min(SCREEN_HEIGHT, message.y)),
+      button, buttons, clickCount, deltaX, deltaY, modifiers,
+    });
+    return true;
+  }
+
+  if (message.type === "key" && (message.eventType === "keyDown" || message.eventType === "keyUp") && typeof message.key === "string" && message.key.length > 0 && message.key.length <= 64) {
+    const code = typeof message.code === "string" && message.code.length <= 64 ? message.code : "";
+    const text = message.eventType === "keyDown" && typeof message.text === "string" ? message.text.slice(0, 64) : "";
+    await active.cdp.send("Input.dispatchKeyEvent", {
+      type: message.eventType,
+      key: message.key,
+      code,
+      ...(text ? { text, unmodifiedText: text } : {}),
+      modifiers,
+    });
+    return true;
+  }
+
+  if (message.type === "text" && typeof message.text === "string" && message.text.length > 0 && message.text.length <= 1000) {
+    await active.cdp.send("Input.insertText", { text: message.text });
+    return true;
+  }
+  return false;
+}
 
 export function isJsmBrowserSessionActive(sessionId: string) {
   return activeBrowserSessions.has(sessionId);
