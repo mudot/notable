@@ -99,6 +99,13 @@
       "when": 1796776506503,
       "tag": "0013_team_jira_browser_storage_state",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796842127435,
+      "tag": "0014_task_content_json",
+      "breakpoints": true
     }
   ]
 }
