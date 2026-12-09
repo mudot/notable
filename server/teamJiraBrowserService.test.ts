@@ -132,6 +132,8 @@ describe("Jira assisted browser login", () => {
     const { page, browser } = setupBrowser();
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const started = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
+    expect(started.expiresAt.getTime() - Date.now()).toBeGreaterThan(9 * 60_000);
+    expect(started.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(10 * 60_000);
     const waiting = await waitForStatus(3, 8, started.sessionId, "awaiting_login");
     expect(waiting.status).toBe("awaiting_login");
     expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({

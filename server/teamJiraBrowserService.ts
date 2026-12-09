@@ -12,7 +12,7 @@ type ActiveBrowserSession = { browser: Browser; context: BrowserContext; page: P
 const SCREEN_WIDTH = 1024;
 const SCREEN_HEIGHT = 768;
 const CHROMIUM_ARGS = ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"];
-const LOGIN_TIMEOUT_MS = 2 * 60_000;
+const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const SAVED_STATE_TTL_MS = 30 * 24 * 60 * 60_000;
 const SESSION_CLEANUP_AGE_MS = 24 * 60 * 60_000;
 const REQUESTS_PATH = "/servicedesk/customer/user/requests";
@@ -132,7 +132,7 @@ async function readPreviousStorageState(teamId: number, userId: number) {
 
 function setLoginTimeout(sessionId: string, userId: number, teamId: number, browser: Browser, context: BrowserContext, page: Page) {
   const timeout = setTimeout(() => {
-    void updateSession(sessionId, { status: "expired", challengeNumber: null, errorMessage: "O login manual expirou após 2 minutos. Inicie uma nova sessão." })
+    void updateSession(sessionId, { status: "expired", challengeNumber: null, errorMessage: "O login manual expirou após 10 minutos. Inicie uma nova sessão." })
       .finally(() => closeActiveSession(sessionId));
   }, LOGIN_TIMEOUT_MS);
   timeout.unref?.();
@@ -216,7 +216,7 @@ export async function startJsmBrowserLogin(userId: number, teamId: number, jiraU
 export async function getJsmBrowserLoginStatus(userId: number, teamId: number, sessionId: string) {
   const { db, row } = await requireOwnedSession(userId, teamId, sessionId);
   if ((row.status === "starting" || row.status === "awaiting_login" || row.status === "awaiting_approval") && row.expiresAt.getTime() <= Date.now()) {
-    const message = "O login manual expirou após 2 minutos. Inicie uma nova sessão.";
+    const message = "O login manual expirou após 10 minutos. Inicie uma nova sessão.";
     await db.update(teamJiraBrowserSessions).set({ status: "expired", challengeNumber: null, errorMessage: message, updatedAt: new Date() }).where(eq(teamJiraBrowserSessions.id, sessionId));
     await closeActiveSession(sessionId);
     return { sessionId, status: "expired" as const, challengeNumber: null, requests: null, errorMessage: message, expiresAt: row.expiresAt };

@@ -30,7 +30,7 @@ if x11vnc -opts 2>&1 | grep -E 'compresslevel|quality'; then
 else
   echo "[container] Esta build não anuncia compresslevel/quality; serão usadas as predefinições."
 fi
-x11vnc -display :99 -forever -shared -rfbport 5900 -localhost -nopw -quiet >/tmp/x11vnc.log 2>&1 &
+x11vnc -display :99 -forever -shared -rfbport 5900 -localhost -nopw -noxdamage -wait 50 -quiet >/tmp/x11vnc.log 2>&1 &
 VNC_PID=$!
 ready=0
 for _ in $(seq 1 20); do

@@ -14,8 +14,8 @@ export default function JiraNoVncStream({ ticket }: { ticket: string }) {
     rfb.resizeSession = false;
     rfb.viewOnly = false;
     rfb.focusOnClick = true;
-    rfb.qualityLevel = 5;
-    rfb.compressionLevel = 9;
+    rfb.qualityLevel = 4;
+    rfb.compressionLevel = 5;
     rfb.addEventListener("connect", () => {
       console.info("[Jira noVNC] Ligação estabelecida");
       setError(null);
