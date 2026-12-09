@@ -502,6 +502,7 @@ function GroupWebhookPanel({ teamId, canManage }: { teamId: number; canManage: b
 }
 
 function TeamJiraBrowserLogin({ teamId, jiraUrl }: { teamId: number; jiraUrl: string }) {
+  const [siteUrl, setSiteUrl] = useState(jiraUrl);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -530,11 +531,12 @@ function TeamJiraBrowserLogin({ teamId, jiraUrl }: { teamId: number; jiraUrl: st
     }
   }, [handledSessionId, sessionId, status.data]);
 
-  return <div className="team-jira-connect jira-browser-login">
+  return <form className="team-jira-connect jira-browser-login" onSubmit={event => { event.preventDefault(); start.mutate({ teamId, email: email.trim(), password, jiraUrl: siteUrl.trim() }); }}>
     <p>Alternativa avançada para falhas de escopo. A palavra-passe é usada apenas durante esta sessão e não é guardada.</p>
+    {!jiraUrl.trim() && <label className="field-label">URL do site Jira Cloud<input type="url" required maxLength={512} placeholder="https://sua-empresa.atlassian.net" value={siteUrl} onChange={event => setSiteUrl(event.target.value)}/></label>}
     <label className="field-label">E-mail da conta Atlassian<input type="email" required autoComplete="username" maxLength={320} value={email} onChange={event => setEmail(event.target.value)}/></label>
     <label className="field-label">Palavra-passe<input type="password" required autoComplete="current-password" maxLength={2048} value={password} onChange={event => setPassword(event.target.value)}/></label>
-    <button type="button" className="button-primary" disabled={start.isPending || !jiraUrl.trim()} onClick={() => start.mutate({ teamId, email: email.trim(), password, jiraUrl })}>
+    <button type="submit" className="button-primary" disabled={start.isPending}>
       <Link2 size={15}/>{start.isPending ? "A preparar sessão…" : "Iniciar sessão no Jira"}
     </button>
     {sessionId && status.data?.status === "starting" && <p className="groups-loading" role="status"><LoaderCircle size={16} className="spin"/>A preparar a autenticação segura…</p>}
@@ -547,7 +549,7 @@ function TeamJiraBrowserLogin({ teamId, jiraUrl }: { teamId: number; jiraUrl: st
     {sessionId && status.isError && <div className="group-inline-error" role="alert">{status.error.message}</div>}
     {sessionId && (status.data?.status === "failed" || status.data?.status === "expired") && <div className="group-inline-error" role="alert">{status.data.errorMessage}</div>}
     {rows.length > 0 && <div className="jira-request-table-wrap"><table className="jira-request-table"><thead><tr><th>Referência</th><th>Resumo</th><th>Status</th><th>Solicitante</th><th>Data</th></tr></thead><tbody>{rows.map(row => <tr key={row.issueKey}><td>{row.issueKey}</td><td>{row.summary || "—"}</td><td>{row.status || "—"}</td><td>{row.reporter || "—"}</td><td>{row.createdAt || "—"}</td></tr>)}</tbody></table></div>}
-  </div>;
+  </form>;
 }
 
 function GroupJiraPanel({ teamId, canManage }: { teamId: number; canManage: boolean }) {
