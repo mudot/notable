@@ -168,6 +168,17 @@ describe("Jira assisted browser login", () => {
     expect(launchMock).not.toHaveBeenCalled();
   });
 
+  it("records a sanitized startup phase when Chromium cannot launch", async () => {
+    launchMock.mockRejectedValueOnce(new Error("browser executable unavailable https://example.atlassian.net/login?session=secret"));
+    const logSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const started = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
+    const failed = await waitForStatus(3, 8, started.sessionId, "failed");
+    expect(failed.errorMessage).toContain("launching_chromium");
+    expect(logSpy).toHaveBeenCalledWith("[Jira browser] Falha ao preparar login:", expect.objectContaining({ stage: "launching_chromium", detail: expect.stringContaining("[url]") }));
+    expect(JSON.stringify(logSpy.mock.calls)).not.toContain("session=secret");
+    logSpy.mockRestore();
+  });
+
   it("logs only safe PostgreSQL metadata when inserting a session fails", async () => {
     const pgError = Object.assign(new Error("sensitive database detail"), { code: "42703", column_name: "siteUrl" });
     dbMock.insert.mockReturnValue({ values: vi.fn(async () => { throw Object.assign(new Error("wrapped sensitive error"), { cause: pgError }); }) });

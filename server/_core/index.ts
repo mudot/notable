@@ -34,7 +34,8 @@ async function startServer() {
     catch { socket.destroy(); return; }
     const ticket = url.searchParams.get("ticket") ?? "";
     const stream = /^[A-Za-z0-9_-]{40,50}$/.test(ticket) ? consumeJsmBrowserStreamTicket(ticket) : null;
-    if (!stream) { socket.destroy(); return; }
+    if (!stream) { console.warn("[Jira browser stream] Ligação recusada: ticket inválido, expirado ou já utilizado"); socket.destroy(); return; }
+    console.info("[Jira browser stream] Ticket aceite; a ligar ao VNC local:", { teamId: stream.teamId, userId: stream.userId });
     streamServer.handleUpgrade(request, socket, head, ws => {
       const vnc = connectTcp(Number(process.env.JIRA_VNC_PORT || 5900), "127.0.0.1");
       const release = () => releaseJsmBrowserStream(stream.sessionId);
@@ -42,7 +43,7 @@ async function startServer() {
       ws.on("message", (data, binary) => { if (binary && !vnc.destroyed) vnc.write(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer)); });
       ws.on("close", () => { release(); vnc.destroy(); });
       ws.on("error", () => { release(); vnc.destroy(); });
-      vnc.on("error", () => ws.close(1011, "VNC indisponível"));
+      vnc.on("error", error => { console.error("[Jira browser stream] Falha ao ligar a 127.0.0.1:5900:", error.message); release(); ws.close(1011, "VNC indisponível"); });
       vnc.on("close", () => { release(); if (ws.readyState === ws.OPEN) ws.close(1000, "Sessão encerrada"); });
     });
   });

@@ -142,6 +142,7 @@ function setLoginTimeout(sessionId: string, userId: number, teamId: number, brow
 async function runBrowserLogin(sessionId: string, userId: number, teamId: number, baseUrl: string, expiresAt: Date) {
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
+  let stage = "loading_saved_state";
   try {
     const savedState = await readPreviousStorageState(teamId, userId);
     if (savedState) {
@@ -167,16 +168,24 @@ async function runBrowserLogin(sessionId: string, userId: number, teamId: number
       context = undefined;
     }
 
+    stage = "launching_chromium";
     browser = await chromium.launch({ headless: false, args: CHROMIUM_ARGS });
+    stage = "creating_browser_context";
     context = await browser.newContext({ viewport: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } });
+    stage = "creating_browser_page";
     const page = await context.newPage();
+    stage = "navigating_to_jira_login";
     await page.goto(`${baseUrl}/login`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    stage = "registering_active_session";
     setLoginTimeout(sessionId, userId, teamId, browser, context, page);
     browser = undefined;
     context = undefined;
+    stage = "persisting_session_status";
     await updateSession(sessionId, { status: "awaiting_login", challengeNumber: null, expiresAt, errorMessage: null });
-  } catch {
-    await failSession(sessionId, "Não foi possível abrir o navegador de login. Verifique a ligação e tente novamente.");
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "[url]").slice(0, 240) : "erro desconhecido";
+    console.error("[Jira browser] Falha ao preparar login:", { stage, name: error instanceof Error ? error.name : "UnknownError", detail });
+    await failSession(sessionId, `Não foi possível abrir o navegador de login (${stage}). Verifique os registos do servidor e tente novamente.`);
   } finally {
     await context?.close().catch(() => undefined);
     await browser?.close().catch(() => undefined);
@@ -231,6 +240,7 @@ export async function createJsmBrowserStreamTicket(userId: number, teamId: numbe
   if ([...streamTickets.values()].some(value => value.sessionId === sessionId)) throw new TRPCError({ code: "CONFLICT", message: "Já existe uma ligação ao navegador. Recarregue a janela." });
   const ticket = randomBytes(32).toString("base64url");
   streamTickets.set(ticket, { sessionId, userId, teamId, expiresAt: Date.now() + 30_000 });
+  console.info("[Jira browser stream] Ticket emitido:", { teamId, userId, expiresInSeconds: 30 });
   return { ticket, expiresAt: new Date(Date.now() + 30_000).toISOString() };
 }
 
