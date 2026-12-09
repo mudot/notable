@@ -169,7 +169,8 @@ async function runBrowserLogin(sessionId: string, userId: number, teamId: number
     }
 
     stage = "launching_chromium";
-    browser = await chromium.launch({ headless: false, args: CHROMIUM_ARGS });
+    browser = await chromium.launch({ headless: false, args: CHROMIUM_ARGS, env: { ...process.env, DISPLAY: ":99" } });
+    console.log("[Playwright] Chromium iniciado");
     stage = "creating_browser_context";
     context = await browser.newContext({ viewport: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } });
     stage = "creating_browser_page";

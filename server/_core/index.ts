@@ -13,7 +13,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { registerScannerUploadRoute } from "../scanUploadRoute";
-import { consumeJsmBrowserStreamTicket, releaseJsmBrowserStream } from "../teamJiraBrowserService";
+import { consumeJsmBrowserStreamTicket, isJsmBrowserSessionActive, releaseJsmBrowserStream } from "../teamJiraBrowserService";
 
 setGlobalDispatcher(new Agent({
   headersTimeout: 120_000,
@@ -35,7 +35,14 @@ async function startServer() {
     const ticket = url.searchParams.get("ticket") ?? "";
     const stream = /^[A-Za-z0-9_-]{40,50}$/.test(ticket) ? consumeJsmBrowserStreamTicket(ticket) : null;
     if (!stream) { console.warn("[Jira browser stream] Ligação recusada: ticket inválido, expirado ou já utilizado"); socket.destroy(); return; }
-    console.info("[Jira browser stream] Ticket aceite; a ligar ao VNC local:", { teamId: stream.teamId, userId: stream.userId });
+    const forwardedProto = request.headers["x-forwarded-proto"]?.toString().split(",")[0]?.trim();
+    const websocketScheme = forwardedProto === "https" ? "wss" : "ws";
+    console.info("[Jira browser stream] Ticket aceite; a ligar ao VNC local:", {
+      teamId: stream.teamId,
+      userId: stream.userId,
+      websocketUrl: `${websocketScheme}://${request.headers.host}${url.pathname}`,
+      playwrightSessionStatus: isJsmBrowserSessionActive(stream.sessionId) ? "active" : "inactive",
+    });
     streamServer.handleUpgrade(request, socket, head, ws => {
       const vnc = connectTcp(Number(process.env.JIRA_VNC_PORT || 5900), "127.0.0.1");
       const release = () => releaseJsmBrowserStream(stream.sessionId);

@@ -16,9 +16,18 @@ export default function JiraNoVncStream({ ticket }: { ticket: string }) {
     rfb.focusOnClick = true;
     rfb.qualityLevel = 5;
     rfb.compressionLevel = 9;
-    rfb.addEventListener("connect", () => setError(null));
-    rfb.addEventListener("disconnect", event => setError(event.detail.clean ? "A ligação ao navegador foi encerrada." : "A ligação ao navegador falhou. Gere uma nova ligação."));
-    rfb.addEventListener("securityfailure", () => setError("A sessão segura do navegador expirou. Gere uma nova ligação."));
+    rfb.addEventListener("connect", () => {
+      console.info("[Jira noVNC] Ligação estabelecida");
+      setError(null);
+    });
+    rfb.addEventListener("disconnect", event => {
+      console.warn("[Jira noVNC] Ligação terminada", { clean: event.detail.clean });
+      setError(event.detail.clean ? "A ligação ao navegador foi encerrada." : "A ligação ao navegador falhou. Gere uma nova ligação.");
+    });
+    rfb.addEventListener("securityfailure", () => {
+      console.warn("[Jira noVNC] Falha de segurança na ligação");
+      setError("A sessão segura do navegador expirou. Gere uma nova ligação.");
+    });
     return () => rfb.disconnect();
   }, [ticket]);
   return <div className="jira-novnc-frame" aria-label="Janela remota de início de sessão Jira">

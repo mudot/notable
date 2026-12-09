@@ -130,10 +130,17 @@ describe("Jira assisted browser login", () => {
 
   it("keeps an authenticated headed browser open for interaction and stores its state encrypted after login", async () => {
     const { page, browser } = setupBrowser();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const started = await startJsmBrowserLogin(3, 8, "https://example.atlassian.net");
     const waiting = await waitForStatus(3, 8, started.sessionId, "awaiting_login");
     expect(waiting.status).toBe("awaiting_login");
-    expect(launchMock).toHaveBeenCalledWith({ headless: false, args: ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"] });
+    expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({
+      headless: false,
+      args: ["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--disable-extensions", "--disable-setuid-sandbox"],
+      env: expect.objectContaining({ DISPLAY: ":99" }),
+    }));
+    expect(logSpy).toHaveBeenCalledWith("[Playwright] Chromium iniciado");
+    logSpy.mockRestore();
     expect(gotoMock).toHaveBeenCalledWith("https://example.atlassian.net/login", expect.any(Object));
     expect(contextCloseMock).not.toHaveBeenCalled();
     expect(browserCloseMock).not.toHaveBeenCalled();
