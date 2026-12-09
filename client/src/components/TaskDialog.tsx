@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { JSONContent } from "@tiptap/core";
+import TaskContentEditor, { legacyTextToTaskContent, taskContentToPlainText, type PendingTaskImage } from "@/components/TaskContentEditor";
 import { CalendarDays, Check, Plus, Repeat2, Save, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -15,6 +17,7 @@ type Template = Outputs["template"]["list"][number];
 export type TaskDraft = {
   title: string;
   description: string;
+  contentJson: JSONContent;
   dueAt: Date | null;
   reminderMinutes: number | null;
   priority: "low" | "medium" | "high" | "urgent";
@@ -24,7 +27,7 @@ export type TaskDraft = {
   recurrenceRule: TaskRecurrenceRule | null;
 };
 
-const emptyDraft = (): TaskDraft => ({ title: "", description: "", dueAt: null, reminderMinutes: 15, priority: "medium", status: "todo", categoryId: null, checklist: [], recurrenceRule: null });
+const emptyDraft = (): TaskDraft => ({ title: "", description: "", contentJson: legacyTextToTaskContent(""), dueAt: null, reminderMinutes: 15, priority: "medium", status: "todo", categoryId: null, checklist: [], recurrenceRule: null });
 const weekDays = [{ value: 1, label: "Seg" }, { value: 2, label: "Ter" }, { value: 3, label: "Qua" }, { value: 4, label: "Qui" }, { value: 5, label: "Sex" }, { value: 6, label: "Sáb" }, { value: 0, label: "Dom" }];
 const starterTemplates = [
   { key: "builtin:weekly", name: "Planejamento semanal", title: "Planejar a semana", description: "Organize os compromissos e escolha o que merece foco nesta semana.", priority: "medium" as const, categoryId: null, checklistItems: ["Revisar compromissos", "Definir três prioridades", "Reservar blocos de foco"] },
@@ -42,7 +45,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
   task: Task | null;
   categories: Category[];
   onClose: () => void;
-  onSave: (draft: TaskDraft, id?: number) => void;
+  onSave: (draft: TaskDraft, id?: number, pendingImages?: PendingTaskImage[]) => void;
   onDelete?: (id: number) => void;
   saving?: boolean;
   calendarConnected?: boolean;
@@ -55,6 +58,10 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
 }) {
   const utils = trpc.useUtils();
   const [draft, setDraft] = useState<TaskDraft>(emptyDraft);
+  const [pendingImages, setPendingImages] = useState<PendingTaskImage[]>([]);
+  const [attachmentUrls, setAttachmentUrls] = useState<Record<string, string>>({});
+  const imageAttachments = trpc.attachment.list.useQuery({ taskId: task?.id ?? 0 }, { enabled: Boolean(task) });
+  const getImageUrl = trpc.attachment.getDownloadUrl.useMutation();
   const [subtaskInput, setSubtaskInput] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [showTemplateName, setShowTemplateName] = useState(false);
@@ -63,13 +70,29 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
   const createSubtask = trpc.subtask.createMany.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); setSubtaskInput(""); }, onError: error => toast.error(error.message) });
   const updateSubtask = trpc.subtask.update.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); }, onError: error => toast.error(error.message) });
   const deleteSubtask = trpc.subtask.delete.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); }, onError: error => toast.error(error.message) });
+  const improveContent = trpc.task.improveContent.useMutation();
   const saveTemplate = trpc.template.create.useMutation({ onSuccess: () => { void utils.template.list.invalidate(); setTemplateName(""); setShowTemplateName(false); toast.success("Modelo salvo para reutilizar."); }, onError: error => toast.error(error.message) });
   const deleteTemplate = trpc.template.delete.useMutation({ onSuccess: () => { void utils.template.list.invalidate(); toast.success("Modelo removido."); }, onError: error => toast.error(error.message) });
+
+  useEffect(() => {
+    let active = true;
+    const resolveImages = async () => {
+      const items = imageAttachments.data?.filter(item => item.mimeType.startsWith("image/")) ?? [];
+      const urls = await Promise.all(items.map(async item => {
+        try { return [item.id, (await getImageUrl.mutateAsync({ attachmentId: item.id })).url] as const; }
+        catch { return null; }
+      }));
+      if (active) setAttachmentUrls(Object.fromEntries(urls.filter((item): item is readonly [string, string] => Boolean(item))));
+    };
+    void resolveImages();
+    return () => { active = false; };
+  }, [imageAttachments.data]);
 
   useEffect(() => {
     setDraft(task ? {
       title: task.title,
       description: task.description ?? "",
+      contentJson: (task.contentJson as JSONContent | null) ?? legacyTextToTaskContent(task.description ?? ""),
       dueAt: task.dueAt ? new Date(task.dueAt) : null,
       reminderMinutes: task.reminderMinutes === undefined ? 15 : task.reminderMinutes,
       priority: task.priority,
@@ -78,7 +101,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
       checklist: [],
       recurrenceRule: task.recurrenceRule ?? null,
     } : { ...emptyDraft(), categoryId: categories[0]?.id ?? null });
-    setSubtaskInput(""); setTemplateName(""); setShowTemplateName(false);
+    setPendingImages([]); setSubtaskInput(""); setTemplateName(""); setShowTemplateName(false);
   }, [task, categories]);
 
   const update = <K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => setDraft(current => ({ ...current, [key]: value }));
@@ -101,9 +124,9 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
     <section className="task-dialog" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
       <header className="dialog-header"><div><span className="eyebrow">{task ? "DETALHES DA TAREFA" : "UM NOVO PASSO"}</span><h2 id="task-dialog-title">{task ? "Editar tarefa" : "Nova tarefa"}</h2></div><button className="icon-button" aria-label="Fechar" onClick={onClose}><X size={19}/></button></header>
       {!task && <div className="template-picker"><label className="field-label">Começar de um modelo<select value="" onChange={event => applyTemplate(event.target.value)}><option value="">Escolha um modelo…</option><optgroup label="Modelos prontos">{starterTemplates.map(model => <option key={model.key} value={model.key}>{model.name}</option>)}</optgroup>{Boolean(templatesQuery.data?.length) && <optgroup label="Meus modelos">{templatesQuery.data?.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</optgroup>}</select></label><span>{starterTemplates.length} prontos · {templatesQuery.data?.length ?? 0} salvos</span></div>}
-      <form onSubmit={event => { event.preventDefault(); if (draft.title.trim()) onSave(draft, task?.id); }}>
+      <form onSubmit={event => { event.preventDefault(); if (draft.title.trim()) onSave(draft, task?.id, pendingImages); }}>
         <label className="field-label">Título<input autoFocus required maxLength={240} placeholder="O que precisa ser feito?" value={draft.title} onChange={event => update("title", event.target.value)} /></label>
-        <label className="field-label">Descrição <span className="optional">opcional</span><textarea rows={3} placeholder="Adicione um pouco mais de contexto…" value={draft.description} onChange={event => update("description", event.target.value)} /></label>
+        <div className="field-label">Descrição <span className="optional">opcional</span><TaskContentEditor value={draft.contentJson} pendingImages={pendingImages} onPendingImages={setPendingImages} attachmentUrls={attachmentUrls} onChange={(contentJson, plainText) => setDraft(current => ({ ...current, contentJson, description: plainText }))} onImprove={async () => { const text = taskContentToPlainText(draft.contentJson); if (!text) return; try { const result = await improveContent.mutateAsync({ text }); setDraft(current => ({ ...current, contentJson: legacyTextToTaskContent(result.text), description: result.text })); } catch (error) { toast.error(error instanceof Error ? error.message : "Não foi possível melhorar o texto."); } }} improving={improveContent.isPending}/></div>
         <div className="form-row"><label className="field-label"><span className="label-with-icon"><CalendarDays size={14}/> Data e hora</span><input type="datetime-local" value={toLocalInput(draft.dueAt)} onChange={event => update("dueAt", event.target.value ? new Date(event.target.value) : null)} /></label>
           <label className="field-label">Prioridade<select value={draft.priority} onChange={event => update("priority", event.target.value as TaskDraft["priority"])}><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label></div>
         <div className="form-row"><label className="field-label">Categoria<select value={draft.categoryId ?? ""} onChange={event => update("categoryId", event.target.value ? Number(event.target.value) : null)}><option value="">Sem categoria</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>

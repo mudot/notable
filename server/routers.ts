@@ -23,6 +23,8 @@ import { installTeamExtension, listTeamExtensions, uninstallTeamExtension } from
 import { getTeamTimerState, pauseTeamTimer, startTeamTimer } from "./teamTimeTrackingService";
 import { configureTeamUrgentWebhook, teamUrgentWebhookConfigured } from "./teamWebhookService";
 import { beginTeamJiraAuthorization, connectTeamJiraWithApiToken, createJiraIssueFromTeamTask, disconnectTeamJira, getTeamJiraStatus, importTeamJiraIssue, listTeamJiraIssues, listServiceDeskRequests, syncServiceDeskUpdates } from "./teamJiraService";
+import { validateTaskContentJson, legacyDescriptionDocument } from "./taskContent";
+import { invokeLLM } from "./_core/llm";
 import { createJsmBrowserStreamTicket, finishJsmBrowserLogin, getJsmBrowserLoginStatus, startJsmBrowserLogin } from "./teamJiraBrowserService";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
@@ -43,6 +45,7 @@ const recurrenceRuleSchema = z.object({
 const taskFields = z.object({
   title: z.string().trim().min(1, "Informe um título").max(240),
   description: z.string().max(10000).nullable().optional(),
+  contentJson: z.unknown().nullable().optional(),
   dueAt: z.coerce.date().nullable().optional(),
   reminderMinutes: z.number().int().min(1).max(10080).nullable().default(15),
   priority: prioritySchema.default("medium"),
@@ -263,6 +266,16 @@ export const appRouter = router({
     logout: publicProcedure.mutation(() => ({ success: true } as const)),
   }),
   task: router({
+    improveContent: protectedProcedure.input(z.object({ text: z.string().trim().min(1).max(12000) })).mutation(async ({ input }) => {
+      const response = await invokeLLM({ messages: [
+        { role: "system", content: "Melhore clareza, gramática e organização do texto em português. Preserve o sentido e não acrescente fatos. Responda somente com o texto revisado, sem introdução." },
+        { role: "user", content: input.text },
+      ], maxTokens: 2048 });
+      const content = response.choices?.[0]?.message?.content;
+      const result = typeof content === "string" ? content.trim() : Array.isArray(content) ? content.map(part => typeof part === "string" ? part : "text" in part ? part.text : "").join("").trim() : "";
+      if (!result || result.length > 12000) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível melhorar o texto." });
+      return { text: result };
+    }),
     list: protectedProcedure.query(async ({ ctx }) => {
       const db = await database();
       return db.select().from(tasks).where(eq(tasks.userId, ctx.user.id)).orderBy(asc(tasks.dueAt), desc(tasks.createdAt));
@@ -271,14 +284,14 @@ export const appRouter = router({
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
       const prepared = withInitialRecurrence(input);
-      const [result] = await db.insert(tasks).values({ ...prepared, userId: ctx.user.id, description: prepared.description ?? null, dueAt: prepared.dueAt ?? null, categoryId: prepared.categoryId ?? null }).returning({ id: tasks.id });
+      const [result] = await db.insert(tasks).values({ ...prepared, userId: ctx.user.id, description: prepared.description ?? null, contentJson: validateTaskContentJson(prepared.contentJson) ?? (prepared.description ? legacyDescriptionDocument(prepared.description) : null), dueAt: prepared.dueAt ?? null, categoryId: prepared.categoryId ?? null }).returning({ id: tasks.id });
       return { id: result.id };
     }),
     createMany: protectedProcedure.input(z.array(taskFields).min(2).max(30)).mutation(async ({ ctx, input }) => {
       const db = await database();
       for (const task of input) await assertOwnedCategory(db, ctx.user.id, task.categoryId);
       const prepared = input.map(task => withInitialRecurrence(task));
-      await db.insert(tasks).values(prepared.map(task => ({ ...task, userId: ctx.user.id, description: task.description ?? null, dueAt: task.dueAt ?? null, categoryId: task.categoryId ?? null })));
+      await db.insert(tasks).values(prepared.map(task => ({ ...task, userId: ctx.user.id, description: task.description ?? null, contentJson: validateTaskContentJson(task.contentJson) ?? (task.description ? legacyDescriptionDocument(task.description) : null), dueAt: task.dueAt ?? null, categoryId: task.categoryId ?? null })));
       return { count: input.length };
     }),
     update: protectedProcedure.input(taskFields.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
@@ -293,11 +306,11 @@ export const appRouter = router({
             : withInitialRecurrence(input).recurrenceRule
           : null;
         if (recurrenceRule && !input.dueAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Defina data e hora para configurar a recorrência." });
-        await tx.update(tasks).set({ title: input.title, description: input.description ?? null, dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null, recurrenceRule }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+        await tx.update(tasks).set({ title: input.title, description: input.description ?? null, contentJson: validateTaskContentJson(input.contentJson) ?? (input.description ? legacyDescriptionDocument(input.description) : null), dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null, recurrenceRule }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
         if (existing.status !== "done" && input.status === "done" && recurrenceRule && input.dueAt) {
           const nextDueAt = nextRecurrenceDate(recurrenceRule, input.dueAt);
           if (nextDueAt) {
-            const [created] = await tx.insert(tasks).values({ userId: existing.userId, categoryId: input.categoryId ?? null, title: input.title, description: input.description ?? null, dueAt: nextDueAt, reminderMinutes: input.reminderMinutes, priority: input.priority, status: "todo", recurrenceRule: nextInstanceRule(recurrenceRule), parentTaskId: existing.id }).returning({ id: tasks.id });
+            const [created] = await tx.insert(tasks).values({ userId: existing.userId, categoryId: input.categoryId ?? null, title: input.title, description: input.description ?? null, contentJson: validateTaskContentJson(input.contentJson) ?? (input.description ? legacyDescriptionDocument(input.description) : null), dueAt: nextDueAt, reminderMinutes: input.reminderMinutes, priority: input.priority, status: "todo", recurrenceRule: nextInstanceRule(recurrenceRule), parentTaskId: existing.id }).returning({ id: tasks.id });
             const priorSubtasks = await tx.select({ title: subtasks.title }).from(subtasks).where(and(eq(subtasks.taskId, existing.id), eq(subtasks.userId, ctx.user.id)));
             if (priorSubtasks.length) await tx.insert(subtasks).values(priorSubtasks.map(item => ({ taskId: created.id, userId: ctx.user.id, title: item.title, done: false })));
           }

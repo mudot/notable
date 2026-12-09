@@ -271,6 +271,7 @@ export const tasks = pgTable("tasks", {
   categoryId: integer("categoryId").references(() => categories.id, { onDelete: "set null" }),
   title: varchar("title", { length: 240 }).notNull(),
   description: text("description"),
+  contentJson: jsonb("contentJson").$type<Record<string, unknown> | null>(),
   dueAt: timestamp("dueAt", { withTimezone: true, mode: "date" }),
   reminderMinutes: integer("reminderMinutes").default(15),
   priority: taskPriorityEnum("priority").default("medium").notNull(),

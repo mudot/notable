@@ -7,6 +7,7 @@ import { useAuth } from "../_core/hooks/useAuth";
 import { supabase } from "@/lib/supabase";
 import { useTheme } from "@/contexts/ThemeContext";
 import TaskDialog, { type TaskDraft } from "@/components/TaskDialog";
+import { taskContentToPlainText, type PendingTaskImage } from "@/components/TaskContentEditor";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import { APP_NAME } from "../../../shared/const";
@@ -110,6 +111,8 @@ export default function Home() {
   const createTask = trpc.task.create.useMutation({ onError: error => toast.error(error.message) });
   const createInitialSubtasks = trpc.subtask.createMany.useMutation({ onError: error => toast.error(error.message) });
   const createMany = trpc.task.createMany.useMutation({ onSuccess: result => { refresh(); setBulkOpen(false); setBatchAdded(result.count); setLocation("/"); setView("today"); setFilterGroup("Tudo"); toast.success(`${result.count} tarefas adicionadas.`); }, onError: error => toast.error(error.message) });
+  const createImageUpload = trpc.attachment.createUploadUrl.useMutation();
+  const confirmImageUpload = trpc.attachment.confirm.useMutation();
   const updateTask = trpc.task.update.useMutation({ onSuccess: () => { refresh(); setEditing(undefined); toast.success("Alterações salvas."); }, onError: error => toast.error(error.message) });
   const deleteTask = trpc.task.delete.useMutation({ onSuccess: () => { refresh(); setEditing(undefined); toast.success("Tarefa excluída."); }, onError: error => toast.error(error.message) });
   const setStatus = trpc.task.setStatus.useMutation({ onSuccess: result => { void utils.task.list.invalidate(); if (result.nextCreated) toast.success("Tarefa concluída. A próxima ocorrência já está na sua lista."); }, onError: error => toast.error(error.message) });
@@ -238,17 +241,39 @@ export default function Home() {
   if (auth.loading || (!isGroupsRoute && auth.isAuthenticated && (tasksQuery.isLoading || categoriesQuery.isLoading))) return <div className="loading-screen"><div className="brand-mark"><Check size={19}/></div><span>Preparando seu dia…</span></div>;
   if (!auth.isAuthenticated) return <main className="login-screen"><div className="login-card"><div className="brand-lockup"><div className="brand-mark"><Check size={19}/></div><span>{APP_NAME}</span></div><div className="login-art"><div className="login-orbit orbit-one"/><div className="login-orbit orbit-two"/><div className="login-check"><CheckCheck size={39}/></div><span className="floating-note note-one"><Check size={13}/> Projeto em ordem</span><span className="floating-note note-two"><Clock3 size={13}/> No seu tempo</span></div><span className="eyebrow">MENOS CORRERIA, MAIS CLAREZA</span><h1>Seu dia,<br/><em>em ordem.</em></h1><p>Um espaço tranquilo para organizar as tarefas, lembrar do que importa e seguir no seu ritmo.</p><form className="login-form" onSubmit={submitAuth}><label>E-mail<input type="email" autoComplete="email" required value={authEmail} onChange={event => setAuthEmail(event.target.value)} placeholder="voce@exemplo.com"/></label><label>Senha<input type="password" autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength={6} required value={authPassword} onChange={event => setAuthPassword(event.target.value)} placeholder="Mínimo de 6 caracteres"/></label><button className="button-primary login-button" disabled={authBusy}>{authBusy ? "Aguarde…" : authMode === "login" ? "Entrar" : "Criar conta"} <ArrowUpRight size={17}/></button><button type="button" className="auth-mode-toggle" onClick={() => { setAuthMode(authMode === "login" ? "signup" : "login"); setAuthMessage(""); }}>{authMode === "login" ? "Ainda não tem conta? Criar conta" : "Já tem uma conta? Entrar"}</button>{authMessage && <small role="status">{authMessage}</small>}</form><small>Entre com seu e-mail e senha. Seu espaço é só seu.</small></div></main>;
 
-  const saveTask = async (draft: TaskDraft, id?: number) => {
+  const saveTask = async (draft: TaskDraft, id?: number, pendingImages: PendingTaskImage[] = []) => {
     const { checklist, ...fields } = draft;
-    const payload = { ...fields, description: fields.description || null, dueAt: fields.dueAt };
-    if (id) updateTask.mutate({ ...payload, id });
-    else {
-      try {
-        const result = await createTask.mutateAsync(payload);
-        if (checklist.length) await createInitialSubtasks.mutateAsync({ taskId: result.id, titles: checklist });
-        refresh(); setEditing(undefined); toast.success("Tarefa criada. Um passo de cada vez.");
-      } catch { /* os erros das mutações já são apresentados */ }
-    }
+    const baseContent = structuredClone(fields.contentJson);
+    const payload = { ...fields, description: fields.description || null, contentJson: baseContent, dueAt: fields.dueAt };
+    try {
+      let taskId = id;
+      if (id) await updateTask.mutateAsync({ ...payload, id });
+      else taskId = (await createTask.mutateAsync(payload)).id;
+      if (pendingImages.length && taskId) {
+        const uploaded = new Map<string, string>();
+        for (const pending of pendingImages) {
+          const signed = await createImageUpload.mutateAsync({ taskId, originalName: pending.file.name, mimeType: pending.file.type, sizeBytes: pending.file.size });
+          try {
+            const response = await fetch(signed.signedUrl, { method: "PUT", headers: { "Content-Type": signed.mimeType }, body: pending.file });
+            if (!response.ok) throw new Error(`O armazenamento recusou o envio (HTTP ${response.status}).`);
+            await confirmImageUpload.mutateAsync({ attachmentId: signed.attachmentId });
+            uploaded.set(pending.uploadId, signed.attachmentId);
+          } catch (error) { toast.error(error instanceof Error ? error.message : "Não foi possível enviar a imagem."); throw error; }
+        }
+        const attachIds = (node: any): any => {
+          if (node.type === "image" && node.attrs?.uploadId && uploaded.has(node.attrs.uploadId)) {
+            const { uploadId: _uploadId, src: _src, ...attrs } = node.attrs;
+            return { ...node, attrs: { ...attrs, src: "", attachmentId: uploaded.get(node.attrs.uploadId) } };
+          }
+          return node.content ? { ...node, content: node.content.map(attachIds) } : node;
+        };
+        const contentJson = attachIds(baseContent);
+        const description = taskContentToPlainText(contentJson);
+        await updateTask.mutateAsync({ ...payload, description: description || null, contentJson, id: taskId! });
+      }
+      if (!id && checklist.length && taskId) await createInitialSubtasks.mutateAsync({ taskId, titles: checklist });
+      refresh(); setEditing(undefined); toast.success(id ? "Alterações salvas." : "Tarefa criada. Um passo de cada vez.");
+    } catch { /* mutações reportam os erros; upload também mostra detalhe */ }
   };
   const complete = async (task: Task) => {
     const completing = task.status !== "done";

@@ -1,0 +1,168 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BubbleMenu, EditorContent, useEditor } from "@tiptap/react";
+import type { JSONContent } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import TaskList from "@tiptap/extension-task-list";
+import TaskItem from "@tiptap/extension-task-item";
+import Image from "@tiptap/extension-image";
+import Youtube from "@tiptap/extension-youtube";
+import Placeholder from "@tiptap/extension-placeholder";
+import Link from "@tiptap/extension-link";
+import { Bold, CheckSquare, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
+import { Extension } from "@tiptap/core";
+
+export type PendingTaskImage = { uploadId: string; file: File };
+
+export function legacyTextToTaskContent(value: string): JSONContent {
+  const paragraphs = value.split(/\r?\n/).map(text => ({ type: "paragraph", ...(text ? { content: [{ type: "text", text }] } : {}) }));
+  return { type: "doc", content: paragraphs.length ? paragraphs : [{ type: "paragraph" }] };
+}
+
+export function taskContentToPlainText(content: JSONContent): string {
+  const lines: string[] = [];
+  const walk = (node: JSONContent) => {
+    if (node.type === "text" && node.text) lines.push(node.text);
+    if (node.type === "hardBreak") lines.push("\n");
+    for (const child of node.content ?? []) walk(child);
+    if (["paragraph", "heading", "listItem", "taskItem", "blockquote", "youtube", "image"].includes(node.type ?? "")) lines.push("\n");
+  };
+  walk(content);
+  return lines.join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const RichImage = Image.extend({
+  addAttributes() {
+    return { ...this.parent?.(), attachmentId: { default: null }, uploadId: { default: null } };
+  },
+}).configure({ inline: false, allowBase64: false });
+
+const SlashTrigger = Extension.create({
+  name: "slashTrigger",
+  addKeyboardShortcuts() {
+    return { "/": () => { this.options.onSlash?.(); return false; } };
+  },
+  addOptions() { return { onSlash: undefined as (() => void) | undefined }; },
+});
+
+type Props = {
+  value: JSONContent;
+  onChange: (content: JSONContent, plainText: string) => void;
+  pendingImages: PendingTaskImage[];
+  onPendingImages: (images: PendingTaskImage[]) => void;
+  attachmentUrls?: Record<string, string>;
+  onImprove: () => void;
+  improving?: boolean;
+};
+
+export default function TaskContentEditor({ value, onChange, pendingImages, onPendingImages, attachmentUrls = {}, onImprove, improving = false }: Props) {
+  const imageInput = useRef<HTMLInputElement>(null);
+  const [slashOpen, setSlashOpen] = useState(false);
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({ heading: { levels: [2, 3] } }),
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      RichImage,
+      Youtube.configure({ controls: true, nocookie: true, modestBranding: true, width: 640, height: 360 }),
+      Placeholder.configure({ placeholder: "Escreva uma descrição… digite / para inserir um bloco" }),
+      Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true }),
+      SlashTrigger.configure({ onSlash: () => setSlashOpen(true) }),
+    ],
+    content: value,
+    editorProps: {
+      attributes: { class: "task-content-prose", "aria-label": "Conteúdo da tarefa" },
+      handleKeyDown: (_view, event) => {
+        if (event.key === "Escape") setSlashOpen(false);
+        return false;
+      },
+    },
+    onUpdate: ({ editor: current }) => {
+      const json = current.getJSON();
+      onChange(json, taskContentToPlainText(json));
+      const text = current.state.doc.textBetween(Math.max(0, current.state.selection.from - 1), current.state.selection.from, "\n");
+      setSlashOpen(text === "/");
+    },
+  });
+
+  useEffect(() => {
+    if (!editor) return;
+    const current = JSON.stringify(editor.getJSON());
+    const next = JSON.stringify(value);
+    if (current !== next) editor.commands.setContent(value, false);
+  }, [editor, value]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const content = editor.getJSON();
+    let changed = false;
+    const resolve = (node: JSONContent): JSONContent => {
+      const attrs = node.attrs;
+      if (node.type === "image" && attrs?.attachmentId && !attrs.src && attachmentUrls[String(attrs.attachmentId)]) {
+        changed = true;
+        return { ...node, attrs: { ...attrs, src: attachmentUrls[String(attrs.attachmentId)] } };
+      }
+      return node.content ? { ...node, content: node.content.map(resolve) } : node;
+    };
+    const resolved = resolve(content);
+    if (changed) editor.commands.setContent(resolved, false);
+  }, [editor, attachmentUrls]);
+
+  const chooseImage = (files: FileList | null) => {
+    if (!files || !editor) return;
+    const existing = [...pendingImages];
+    for (const file of Array.from(files).slice(0, 5)) {
+      if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type) || file.size > 10 * 1024 * 1024) continue;
+      const uploadId = crypto.randomUUID();
+      const src = URL.createObjectURL(file);
+      editor.chain().focus().command(({ commands }) => commands.insertContent({ type: "image", attrs: { src, alt: file.name, title: file.name, uploadId } })).run();
+      existing.push({ uploadId, file });
+    }
+    onPendingImages(existing);
+    if (imageInput.current) imageInput.current.value = "";
+  };
+
+  const insertYoutube = () => {
+    if (!editor) return;
+    const raw = window.prompt("Cole o link do vídeo YouTube");
+    if (!raw) return;
+    try {
+      const url = new URL(raw);
+      const valid = url.protocol === "https:" && !url.username && !url.password && !url.port && (url.hostname === "youtu.be" || url.hostname === "www.youtube.com" || url.hostname === "youtube.com" || url.hostname === "m.youtube.com");
+      const id = url.hostname === "youtu.be" ? url.pathname.slice(1) : url.searchParams.get("v") ?? url.pathname.split("/embed/")[1]?.split("/")[0];
+      if (!valid || !id || !/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error("invalid URL");
+      editor.chain().focus().setYoutubeVideo({ src: `https://www.youtube-nocookie.com/embed/${id}` }).run();
+    } catch { window.alert("Use um link válido do YouTube."); }
+  };
+
+  const slashCommands = useMemo(() => [
+    { label: "Título 2", icon: Heading2, run: () => editor?.chain().focus().toggleHeading({ level: 2 }).run() },
+    { label: "Lista com marcadores", icon: List, run: () => editor?.chain().focus().toggleBulletList().run() },
+    { label: "Lista numerada", icon: ListOrdered, run: () => editor?.chain().focus().toggleOrderedList().run() },
+    { label: "Checklist", icon: CheckSquare, run: () => editor?.chain().focus().toggleTaskList().run() },
+  ], [editor]);
+  if (!editor) return <div className="task-content-loading" role="status">A preparar editor…</div>;
+
+  return <section className="task-content-editor" aria-label="Editor de conteúdo rico">
+    <div className="task-content-toolbar" role="toolbar" aria-label="Formatação do conteúdo">
+      <button type="button" title="Negrito" aria-label="Negrito" aria-pressed={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={16}/></button>
+      <button type="button" title="Itálico" aria-label="Itálico" aria-pressed={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={16}/></button>
+      <button type="button" title="Rasurado" aria-label="Rasurado" aria-pressed={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}><Strikethrough size={16}/></button>
+      <span className="task-content-separator"/>
+      <button type="button" title="Lista com marcadores" aria-label="Lista com marcadores" aria-pressed={editor.isActive("bulletList")} onClick={() => editor.chain().focus().toggleBulletList().run()}><List size={16}/></button>
+      <button type="button" title="Lista numerada" aria-label="Lista numerada" aria-pressed={editor.isActive("orderedList")} onClick={() => editor.chain().focus().toggleOrderedList().run()}><ListOrdered size={16}/></button>
+      <button type="button" title="Checklist" aria-label="Checklist" aria-pressed={editor.isActive("taskList")} onClick={() => editor.chain().focus().toggleTaskList().run()}><CheckSquare size={16}/></button>
+      <button type="button" title="Citação" aria-label="Citação" onClick={() => editor.chain().focus().toggleBlockquote().run()}><Quote size={16}/></button>
+      <span className="task-content-separator"/>
+      <button type="button" title="Inserir imagem" aria-label="Inserir imagem" onClick={() => imageInput.current?.click()}><ImagePlus size={16}/></button>
+      <button type="button" title="Incorporar YouTube" aria-label="Incorporar YouTube" onClick={insertYoutube}><YoutubeIcon size={16}/></button>
+      <button type="button" className="task-content-ai" onClick={onImprove} disabled={improving}><Sparkles size={14}/>{improving ? "A melhorar…" : "Melhorar com IA"}</button>
+      <input ref={imageInput} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => chooseImage(event.currentTarget.files)}/>
+    </div>
+    <div className="task-content-edit-area" onClick={() => editor.commands.focus()}><EditorContent editor={editor}/></div>
+    <BubbleMenu editor={editor} tippyOptions={{ duration: 100 }}>
+      <div className="task-content-bubble" role="toolbar" aria-label="Formatação rápida"><button type="button" aria-label="Negrito" onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={15}/></button><button type="button" aria-label="Itálico" onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={15}/></button><button type="button" aria-label="Adicionar ligação" onClick={() => { const href = window.prompt("Endereço da ligação"); if (href && /^https?:\/\//i.test(href)) editor.chain().focus().setLink({ href }).run(); }}><Link2 size={15}/></button></div>
+    </BubbleMenu>
+    {slashOpen && <div className="task-content-slash-menu" role="menu" aria-label="Comandos de bloco">{slashCommands.map(({ label, icon: Icon, run }) => <button type="button" role="menuitem" key={label} onMouseDown={event => event.preventDefault()} onClick={() => { run(); setSlashOpen(false); }}><Icon size={15}/>{label}</button>)}</div>}
+    <small className="task-content-hint">Digite <kbd>/</kbd> para inserir um bloco · conteúdo privado da sua tarefa</small>
+  </section>;
+}
