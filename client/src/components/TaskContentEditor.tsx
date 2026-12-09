@@ -144,18 +144,21 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
 
   return <section className="task-content-editor" aria-label="Editor de conteúdo rico">
     <div className="task-content-toolbar" role="toolbar" aria-label="Formatação do conteúdo">
-      <button type="button" title="Negrito" aria-label="Negrito" aria-pressed={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={16}/></button>
-      <button type="button" title="Itálico" aria-label="Itálico" aria-pressed={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={16}/></button>
-      <button type="button" title="Rasurado" aria-label="Rasurado" aria-pressed={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}><Strikethrough size={16}/></button>
+      <div className="task-content-tool-group" aria-label="Formatação">
+        <button type="button" title="Negrito" aria-label="Negrito" aria-pressed={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={20}/></button>
+        <button type="button" title="Itálico" aria-label="Itálico" aria-pressed={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={20}/></button>
+        <button type="button" title="Rasurado" aria-label="Rasurado" aria-pressed={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}><Strikethrough size={20}/></button>
+      </div>
       <span className="task-content-separator"/>
-      <button type="button" title="Lista com marcadores" aria-label="Lista com marcadores" aria-pressed={editor.isActive("bulletList")} onClick={() => editor.chain().focus().toggleBulletList().run()}><List size={16}/></button>
-      <button type="button" title="Lista numerada" aria-label="Lista numerada" aria-pressed={editor.isActive("orderedList")} onClick={() => editor.chain().focus().toggleOrderedList().run()}><ListOrdered size={16}/></button>
-      <button type="button" title="Checklist" aria-label="Checklist" aria-pressed={editor.isActive("taskList")} onClick={() => editor.chain().focus().toggleTaskList().run()}><CheckSquare size={16}/></button>
-      <button type="button" title="Citação" aria-label="Citação" onClick={() => editor.chain().focus().toggleBlockquote().run()}><Quote size={16}/></button>
-      <span className="task-content-separator"/>
-      <button type="button" title="Inserir imagem" aria-label="Inserir imagem" onClick={() => imageInput.current?.click()}><ImagePlus size={16}/></button>
-      <button type="button" title="Incorporar YouTube" aria-label="Incorporar YouTube" onClick={insertYoutube}><YoutubeIcon size={16}/></button>
-      <button type="button" className="task-content-ai" onClick={onImprove} disabled={improving}><Sparkles size={14}/>{improving ? "A melhorar…" : "Melhorar com IA"}</button>
+      <div className="task-content-tool-group" aria-label="Inserir conteúdo">
+        <button type="button" title="Lista com marcadores" aria-label="Lista com marcadores" aria-pressed={editor.isActive("bulletList")} onClick={() => editor.chain().focus().toggleBulletList().run()}><List size={20}/></button>
+        <button type="button" title="Lista numerada" aria-label="Lista numerada" aria-pressed={editor.isActive("orderedList")} onClick={() => editor.chain().focus().toggleOrderedList().run()}><ListOrdered size={20}/></button>
+        <button type="button" title="Checklist" aria-label="Checklist" aria-pressed={editor.isActive("taskList")} onClick={() => editor.chain().focus().toggleTaskList().run()}><CheckSquare size={20}/></button>
+        <button type="button" title="Citação" aria-label="Citação" onClick={() => editor.chain().focus().toggleBlockquote().run()}><Quote size={20}/></button>
+        <button type="button" title="Inserir imagem" aria-label="Inserir imagem" onClick={() => imageInput.current?.click()}><ImagePlus size={20}/></button>
+        <button type="button" title="Incorporar YouTube" aria-label="Incorporar YouTube" onClick={insertYoutube}><YoutubeIcon size={20}/></button>
+      </div>
+      <button type="button" className="task-content-ai" onClick={onImprove} disabled={improving}><Sparkles size={17}/>{improving ? "A melhorar…" : "Melhorar com IA"}</button>
       <input ref={imageInput} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => chooseImage(event.currentTarget.files)}/>
     </div>
     <div className="task-content-edit-area" onClick={() => editor.commands.focus()}><EditorContent editor={editor}/></div>
