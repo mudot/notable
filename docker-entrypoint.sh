@@ -3,6 +3,7 @@ set -eu
 
 DISPLAY=:99
 export DISPLAY
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
 Xvfb :99 -screen 0 1024x768x16 -nolisten tcp >/tmp/xvfb.log 2>&1 &
 XVFB_PID=$!
 
