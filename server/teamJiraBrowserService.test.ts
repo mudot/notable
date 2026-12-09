@@ -174,6 +174,23 @@ describe("Jira assisted browser login", () => {
     expect(launchMock).not.toHaveBeenCalled();
   });
 
+  it("logs only safe PostgreSQL metadata when inserting a session fails", async () => {
+    const pgError = Object.assign(new Error("sensitive database detail"), { code: "42703", column_name: "siteUrl" });
+    dbMock.insert.mockReturnValue({ values: vi.fn(async () => { throw Object.assign(new Error("wrapped sensitive error"), { cause: pgError }); }) });
+    const logSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    try {
+      await expect(startJsmBrowserLogin(3, 8, "https://example.atlassian.net")).rejects.toMatchObject({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Não foi possível iniciar a sessão de login no Jira.",
+      });
+      expect(logSpy).toHaveBeenCalledWith("[Jira browser] Falha ao inserir sessão; metadados PostgreSQL:", { code: "42703", column: "siteUrl" });
+      expect(JSON.stringify(logSpy.mock.calls)).not.toContain("sensitive");
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   it("does not start a browser for a user who is not a group member", async () => {
     membershipFound = false;
     await expect(startJsmBrowserLogin(3, 8, "https://example.atlassian.net")).rejects.toMatchObject({ code: "NOT_FOUND" });

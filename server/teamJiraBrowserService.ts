@@ -44,6 +44,27 @@ function safeJiraUrl(input: string) {
   return `https://${url.hostname}`;
 }
 
+function safeDatabaseErrorSummary(error: unknown) {
+  const summary: Record<string, string> = {};
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth += 1) {
+    const value = current as Record<string, unknown>;
+    for (const [key, candidates] of Object.entries({
+      code: ["code"],
+      schema: ["schema", "schema_name"],
+      table: ["table", "table_name"],
+      column: ["column", "column_name"],
+      constraint: ["constraint", "constraint_name"],
+    })) {
+      if (summary[key]) continue;
+      const candidate = candidates.map(name => value[name]).find(item => typeof item === "string");
+      if (typeof candidate === "string") summary[key] = candidate;
+    }
+    current = value.cause;
+  }
+  return summary;
+}
+
 async function requireMember(userId: number, teamId: number) {
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "O banco de dados não está disponível." });
@@ -171,10 +192,15 @@ export async function startJsmBrowserLogin(userId: number, teamId: number, jiraU
   const sessionId = randomUUID();
   const expiresAt = new Date(now + LOGIN_TIMEOUT_MS);
   await db.delete(teamJiraBrowserSessions).where(lt(teamJiraBrowserSessions.expiresAt, new Date(now - SESSION_CLEANUP_AGE_MS)));
-  await db.insert(teamJiraBrowserSessions).values({
-    id: sessionId, teamId, userId, status: "starting", challengeNumber: null, requests: null,
-    siteUrl: baseUrl, storageStateCiphertext: null, errorMessage: null, expiresAt,
-  });
+  try {
+    await db.insert(teamJiraBrowserSessions).values({
+      id: sessionId, teamId, userId, status: "starting", challengeNumber: null, requests: null,
+      siteUrl: baseUrl, storageStateCiphertext: null, errorMessage: null, expiresAt,
+    });
+  } catch (error) {
+    console.error("[Jira browser] Falha ao inserir sessão; metadados PostgreSQL:", safeDatabaseErrorSummary(error));
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível iniciar a sessão de login no Jira." });
+  }
   void runBrowserLogin(sessionId, userId, teamId, baseUrl, expiresAt);
   return { sessionId, expiresAt };
 }
