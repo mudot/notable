@@ -28,6 +28,9 @@ async function startServer() {
   server.on("upgrade", (request, socket, head) => {
     let url: URL;
     try { url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`); } catch { socket.destroy(); return; }
+    if (url.pathname === "/api/jira-browser-stream") {
+      console.info("[Jira browser stream] Pedido de upgrade:", { method: request.method, path: url.pathname });
+    }
     if (url.pathname !== "/api/jira-browser-stream") { socket.destroy(); return; }
     const origin = request.headers.origin;
     try { if (!origin || new URL(origin).host !== request.headers.host || url.searchParams.getAll("ticket").length !== 1) { socket.destroy(); return; } }
@@ -65,6 +68,21 @@ async function startServer() {
   registerGoogleCalendarOAuthRoutes(app);
   registerTeamJiraOAuthRoute(app);
   registerGoogleCalendarWebhookRoute(app);
+  app.all("/api/jira-browser-stream", (req, res) => {
+    console.warn("[Jira browser stream] Pedido HTTP sem upgrade WebSocket:", {
+      method: req.method,
+      path: req.path,
+      upgrade: req.get("upgrade")?.toLowerCase() ?? null,
+    });
+    res.status(426).json({ error: "É necessária uma ligação WebSocket para este caminho." });
+  });
+  app.use("/api/trpc/team.jira.browserStreamTicket", (req, _res, next) => {
+    console.info("[Jira browser stream] Pedido de emissão de ticket:", {
+      method: req.method,
+      path: req.originalUrl.split("?")[0],
+    });
+    next();
+  });
   // tRPC API
   app.use(
     "/api/trpc",
