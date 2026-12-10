@@ -6,6 +6,7 @@ import type { JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
+import TaskItemView from "@/components/TaskItemView";
 import Image from "@tiptap/extension-image";
 import Youtube from "@tiptap/extension-youtube";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -87,6 +88,12 @@ const RichImage = Image.extend({
   addNodeView() { return ReactNodeViewRenderer(ResizableImageView); },
 }).configure({ inline: false, allowBase64: false });
 
+const RichTaskItem = TaskItem.extend({
+  addNodeView() {
+    return ReactNodeViewRenderer(TaskItemView);
+  },
+}).configure({ nested: true });
+
 const SlashTrigger = Extension.create({
   name: "slashTrigger",
   addKeyboardShortcuts() {
@@ -112,7 +119,7 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
       TaskList,
-      TaskItem.configure({ nested: true }),
+      RichTaskItem,
       RichImage,
       Youtube.configure({ controls: true, nocookie: true, modestBranding: true, width: 640, height: 360 }),
       Placeholder.configure({ placeholder: "Escreva uma descrição… digite / para inserir um bloco" }),

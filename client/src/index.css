@@ -378,7 +378,6 @@
 .task-content-prose li[data-type="taskItem"]{display:flex;align-items:flex-start;gap:9px;margin:5px 0;padding:0;list-style:none;line-height:1.65}
 .task-content-prose ul[data-type="taskList"]{display:grid;gap:3px;margin:10px 0 16px;padding:0;list-style:none}
 .task-content-prose li[data-type="taskItem"]>label{display:flex;align-items:center;flex:none;width:auto;margin:2px 0 0;padding:0;line-height:1}
-.task-content-field .task-content-prose li[data-type="taskItem"] input[type="checkbox"]{appearance:auto;display:block;flex:none;width:16px;height:16px;min-width:16px;min-height:16px;margin:0;padding:0;border:0;border-radius:3px;accent-color:var(--purple);box-shadow:none}
 .task-content-prose li[data-type="taskItem"]>div{flex:1;min-width:0}
 .task-content-prose li[data-type="taskItem"]>div>p{margin:0;line-height:1.65}
 .task-content-prose .task-image-node{position:relative;display:inline-block;width:fit-content;max-width:100%;margin:12px 0;vertical-align:top;line-height:0}
@@ -401,7 +400,6 @@
 .task-content-prose li:not([data-type="taskItem"]){display:list-item;margin:.35rem 0;padding-inline-start:.15rem;line-height:1.65}
 .task-content-prose li[data-type="taskItem"]{display:flex;align-items:flex-start;gap:.55rem;list-style:none;margin:.35rem 0;padding:0;line-height:1.65}
 .task-content-prose li[data-type="taskItem"]>label{display:flex;align-items:center;justify-content:flex-start;flex:0 0 16px;width:16px;height:20px;margin:1px 0 0;padding:0;line-height:1}
-.task-content-prose li[data-type="taskItem"]>label input[type="checkbox"]{appearance:auto!important;display:block!important;position:static!important;flex:0 0 16px!important;width:16px!important;min-width:16px!important;max-width:16px!important;height:16px!important;min-height:16px!important;max-height:16px!important;margin:0!important;padding:0!important;border:0!important;border-radius:3px!important;transform:none!important;accent-color:var(--purple)}
 .task-content-prose li[data-type="taskItem"]>div{min-width:0;flex:1;text-align:left}
 .task-content-prose li[data-type="taskItem"]>div>p{margin:0;text-align:left;line-height:1.65}
 .task-content-prose li[data-type="taskItem"]>div>ul[data-type="taskList"]{margin:.35rem 0 0;padding-inline-start:1rem}
@@ -416,10 +414,6 @@
 .tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"]{display:block!important;list-style:none!important;padding:0!important;margin:.5rem 0!important}
 .tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]{display:flex!important;flex-direction:row!important;align-items:flex-start!important;justify-content:flex-start!important;gap:.5rem!important;margin:0 0 .5rem!important;padding:0!important;list-style:none!important;text-align:left!important}
 .tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>label{display:flex!important;flex:0 0 1rem!important;flex-shrink:0!important;align-items:center!important;justify-content:flex-start!important;width:1rem!important;min-width:1rem!important;height:1.2rem!important;margin:.15rem 0 0!important;padding:0!important;line-height:1!important}
-.tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"] input[type="checkbox"]{all:unset!important;box-sizing:border-box!important;appearance:none!important;display:inline-grid!important;place-content:center!important;position:static!important;flex:0 0 1rem!important;width:1rem!important;min-width:1rem!important;max-width:1rem!important;height:1rem!important;min-height:1rem!important;max-height:1rem!important;margin:0!important;padding:0!important;border:1px solid #6b7280!important;border-radius:.25rem!important;background:transparent!important;transform:none!important;cursor:pointer!important}
-.tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"] input[type="checkbox"]::before{content:"";width:.55rem;height:.32rem;border:solid #fff;border-width:0 0 2px 2px;transform:rotate(-45deg) scale(0);transform-origin:center;transition:transform .1s ease}
-.tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"] input[type="checkbox"]:checked{border-color:#8b5cf6!important;background:#8b5cf6!important}
-.tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"] input[type="checkbox"]:checked::before{transform:rotate(-45deg) scale(1)}
 .tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>div{display:block!important;flex:1 1 auto!important;min-width:0!important;width:auto!important;text-align:left!important}
 .tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>div>p{margin:0!important;text-align:left!important}
 .tiptap-editor-wrapper .ProseMirror ul[data-type="taskList"] li[data-type="taskItem"][data-checked="true"]>div{opacity:.6;text-decoration:line-through}
@@ -427,15 +421,3 @@
 .tiptap-editor-wrapper .ProseMirror h2{margin:1rem 0 .5rem;font-size:1.25rem;font-weight:700;line-height:1.25}
 .tiptap-editor-wrapper .ProseMirror h3{margin:1rem 0 .5rem;font-size:1.1rem;font-weight:700;line-height:1.3}
 @media(max-width:680px){.tiptap-editor-wrapper .ProseMirror{padding:1rem .75rem}}
-
-
-/* Sobrescrita final para o DOM real do TaskItem: li > label(input + span) + div. */
-.ProseMirror ul[data-type="taskList"]{display:block!important;list-style:none!important;padding:0!important;margin:.5rem 0!important}
-.ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]{display:flex!important;flex-direction:row!important;align-items:flex-start!important;justify-content:flex-start!important;gap:.5rem!important;margin:0 0 .5rem!important;padding:0!important;list-style:none!important;text-align:left!important}
-.ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>label{display:inline-flex!important;flex:0 0 1.2rem!important;flex-shrink:0!important;align-items:center!important;justify-content:center!important;width:1.2rem!important;min-width:1.2rem!important;max-width:1.2rem!important;height:1.2rem!important;min-height:1.2rem!important;margin-top:.15rem!important;padding:0!important;background:transparent!important;border:0!important;cursor:pointer!important}
-.ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>label>input[type="checkbox"]{all:unset!important;box-sizing:border-box!important;appearance:none!important;display:grid!important;place-items:center!important;flex:0 0 1.2rem!important;width:1.2rem!important;min-width:1.2rem!important;max-width:1.2rem!important;height:1.2rem!important;min-height:1.2rem!important;max-height:1.2rem!important;margin:0!important;padding:0!important;border:1px solid #6b7280!important;border-radius:.25rem!important;background:transparent!important;cursor:pointer!important;position:relative!important}
-.ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>label>input[type="checkbox"]:checked{background:#8b5cf6!important;border-color:#8b5cf6!important}
-.ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>label>input[type="checkbox"]:checked::after{content:"✓"!important;position:absolute!important;inset:0!important;display:grid!important;place-items:center!important;color:#fff!important;font-size:1rem!important;font-weight:700!important;line-height:1!important}
-.ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>label>span{display:none!important;width:0!important;height:0!important}
-.ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>div{display:block!important;flex:1 1 auto!important;min-width:0!important;width:auto!important;text-align:left!important}
-.ProseMirror ul[data-type="taskList"] li[data-type="taskItem"]>div>p{margin:0!important;text-align:left!important}
