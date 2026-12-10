@@ -12,6 +12,7 @@ export default function TaskItemView({ node, updateAttributes, editor }: NodeVie
         flexDirection: "row",
         alignItems: "flex-start",
         gap: "8px",
+        width: "100%",
         listStyleType: "none",
         marginBottom: "4px",
         padding: 0,
@@ -21,9 +22,10 @@ export default function TaskItemView({ node, updateAttributes, editor }: NodeVie
       <label
         contentEditable={false}
         style={{
-          flex: "0 0 16px",
+          flex: "0 0 auto",
           flexShrink: 0,
-          display: "flex",
+          width: "fit-content",
+          display: "inline-flex",
           alignItems: "center",
           justifyContent: "flex-start",
           marginTop: "4px",
@@ -61,6 +63,7 @@ export default function TaskItemView({ node, updateAttributes, editor }: NodeVie
           display: "block",
           flex: "1 1 auto",
           minWidth: 0,
+          wordBreak: "break-word",
           textAlign: "left",
         }}
       />

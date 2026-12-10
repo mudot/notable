@@ -27,6 +27,7 @@ import { beginTeamJiraAuthorization, connectTeamJiraWithApiToken, createJiraIssu
 import { validateTaskContentJson, legacyDescriptionDocument } from "./taskContent";
 import { invokeLLM } from "./_core/llm";
 import { createJsmBrowserStreamTicket, finishJsmBrowserLogin, getJsmBrowserLoginStatus, startJsmBrowserLogin } from "./teamJiraBrowserService";
+import { createDeveloperApiKey, listDeveloperApiKeys, listDeveloperPlugins } from "./developerApi";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const statusSchema = z.enum(["todo", "in_progress", "done"]);
@@ -105,6 +106,11 @@ export const appRouter = router({
   system: systemRouter,
   plugin: router({
     list: protectedProcedure.query(({ ctx }) => listPlugins(ctx.user.id)),
+    developerKeys: router({
+      list: protectedProcedure.query(({ ctx }) => listDeveloperApiKeys(ctx.user.id)),
+      create: protectedProcedure.input(z.object({ name: z.string().trim().min(1).max(120) })).mutation(({ ctx, input }) => createDeveloperApiKey(ctx.user.id, input.name)),
+    }),
+    developerPlugins: router({ list: protectedProcedure.query(({ ctx }) => listDeveloperPlugins(ctx.user.id)) }),
     install: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => installPlugin(ctx.user.id, input.pluginId)),
     uninstall: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => uninstallPlugin(ctx.user.id, input.pluginId)),
     submit: protectedProcedure.input(z.object({ name: z.string().trim().min(2).max(120), description: z.string().trim().min(20).max(1000), repoUrl: z.string().url().max(2048).refine(value => value.startsWith("https://"), "A URL do repositório deve usar HTTPS."), category: z.string().trim().min(2).max(80), visibility: z.enum(["public", "private"]).default("public") })).mutation(({ ctx, input }) => submitPlugin(ctx.user.id, input)),

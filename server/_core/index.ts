@@ -13,6 +13,7 @@ import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { registerScannerUploadRoute } from "../scanUploadRoute";
 import { attachJsmBrowserFrameSink, consumeJsmBrowserStreamTicket, detachJsmBrowserFrameSink, dispatchJsmBrowserInput, isJsmBrowserSessionActive, releaseJsmBrowserStream } from "../teamJiraBrowserService";
+import { registerDeveloperApiRoutes } from "../developerApi";
 
 setGlobalDispatcher(new Agent({
   headersTimeout: 120_000,
@@ -84,6 +85,7 @@ async function startServer() {
   registerGoogleCalendarOAuthRoutes(app);
   registerTeamJiraOAuthRoute(app);
   registerGoogleCalendarWebhookRoute(app);
+  registerDeveloperApiRoutes(app);
   app.all("/api/jira-browser-stream", (req, res) => {
     console.warn("[Jira browser stream] Pedido HTTP sem upgrade WebSocket:", {
       method: req.method,

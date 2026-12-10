@@ -11,6 +11,7 @@ import TaskDialog, { type TaskDraft } from "@/components/TaskDialog";
 import PluginStorePage from "@/components/PluginStorePage";
 import PluginPlaceholderPage from "@/components/PluginPlaceholderPage";
 import AdminPluginsPage from "@/components/AdminPluginsPage";
+import DeveloperPortalPage from "@/components/DeveloperPortalPage";
 import { PersonalTaskBoard, TaskViewToggle, taskBelongsToColumn } from "@/components/TaskBoard";
 import { taskContentToPlainText, type PendingTaskImage } from "@/components/TaskContentEditor";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -22,11 +23,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 type Outputs = inferRouterOutputs<AppRouter>;
 type Task = Outputs["task"]["list"][number];
 type Category = Outputs["category"]["list"][number];
-type View = "today" | "tasks" | "categories" | "settings" | "overdue" | "week" | "priority" | "kanban" | "calendar" | "scanner" | "plugins" | "finance" | "spreadsheet" | "admin" | "app";
+type View = "today" | "tasks" | "categories" | "settings" | "overdue" | "week" | "priority" | "kanban" | "calendar" | "scanner" | "plugins" | "developer" | "finance" | "spreadsheet" | "admin" | "app";
 const ScannerPage = lazy(() => import("@/pages/ScannerPage"));
 const GroupsPage = lazy(() => import("@/pages/GroupsPage"));
-const routeViews: View[] = ["today", "tasks", "categories", "settings", "overdue", "week", "priority", "kanban", "calendar", "scanner", "plugins", "finance", "spreadsheet", "admin", "app"];
-const pathViews: Record<string, View> = { "/": "today", "/today": "today", "/tasks": "tasks", "/categories": "categories", "/settings": "settings", "/overdue": "overdue", "/week": "week", "/priority": "priority", "/kanban": "kanban", "/calendar": "calendar", "/scanner": "scanner", "/plugins": "plugins", "/apps/finance": "finance", "/apps/spreadsheet": "spreadsheet", "/admin/plugins": "admin" };
+const routeViews: View[] = ["today", "tasks", "categories", "settings", "overdue", "week", "priority", "kanban", "calendar", "scanner", "plugins", "developer", "finance", "spreadsheet", "admin", "app"];
+const pathViews: Record<string, View> = { "/": "today", "/today": "today", "/tasks": "tasks", "/categories": "categories", "/settings": "settings", "/overdue": "overdue", "/week": "week", "/priority": "priority", "/kanban": "kanban", "/calendar": "calendar", "/scanner": "scanner", "/plugins": "plugins", "/developer": "developer", "/apps/finance": "finance", "/apps/spreadsheet": "spreadsheet", "/admin/plugins": "admin" };
 function getRouteView(): View {
   if (/^\/groups(?:\/\d+)?\/?$/.test(window.location.pathname)) return "today";
   if (/^\/apps\/[^/]+\/?$/.test(window.location.pathname)) return "app";
@@ -427,12 +428,12 @@ export default function Home() {
     else toast.error("Permissão não concedida. Você ainda verá os lembretes no app.");
   };
   const navTo = (next: View) => {
-    const paths: Partial<Record<View, string>> = { today: "/", tasks: "/tasks", categories: "/categories", settings: "/settings", overdue: "/overdue", week: "/week", priority: "/priority", kanban: "/kanban", calendar: "/calendar", scanner: "/scanner", plugins: "/plugins", finance: "/apps/finance", spreadsheet: "/apps/spreadsheet", admin: "/admin/plugins", app: dynamicPluginId ? `/apps/${dynamicPluginId}` : "/plugins" };
+    const paths: Partial<Record<View, string>> = { today: "/", tasks: "/tasks", categories: "/categories", settings: "/settings", overdue: "/overdue", week: "/week", priority: "/priority", kanban: "/kanban", calendar: "/calendar", scanner: "/scanner", plugins: "/plugins", developer: "/developer", finance: "/apps/finance", spreadsheet: "/apps/spreadsheet", admin: "/admin/plugins", app: dynamicPluginId ? `/apps/${dynamicPluginId}` : "/plugins" };
     setLocation(paths[next] ?? "/");
     setView(next); setFilterGroup(next === "today" ? "Hoje" : "Tudo"); setSortMode(next === "priority" ? "priority" : "date"); setMobileNav(false);
   };
   const groups = view === "today" ? ["Hoje", "Atrasadas", "Amanhã", "Esta semana", "Depois", "Tudo"] : ["Tudo", "Hoje", "Amanhã", "Esta semana", "Atrasadas", "Depois", "Concluídas"];
-  const title = isGroupsRoute ? (groupMatch ? "Detalhes do Grupo" : "Grupos") : view === "today" ? "Visão do dia" : view === "tasks" ? "Todas as tarefas" : view === "overdue" ? "Tarefas atrasadas" : view === "week" ? "Esta semana" : view === "priority" ? "Por prioridade" : view === "kanban" ? "Quadro Kanban" : view === "calendar" ? "Calendário" : view === "categories" ? "Suas categorias" : view === "scanner" ? "Scanner" : view === "plugins" ? "Loja de Plugins" : view === "finance" ? "Finanças" : view === "spreadsheet" ? "Planilhas" : view === "admin" ? "Administração de Plugins" : view === "app" ? (pluginQuery.data?.find(plugin => plugin.id === dynamicPluginId)?.name ?? "Aplicativo") : "Configurações";
+  const title = isGroupsRoute ? (groupMatch ? "Detalhes do Grupo" : "Grupos") : view === "today" ? "Visão do dia" : view === "tasks" ? "Todas as tarefas" : view === "overdue" ? "Tarefas atrasadas" : view === "week" ? "Esta semana" : view === "priority" ? "Por prioridade" : view === "kanban" ? "Quadro Kanban" : view === "calendar" ? "Calendário" : view === "categories" ? "Suas categorias" : view === "scanner" ? "Scanner" : view === "plugins" ? "Loja de Plugins" : view === "developer" ? "Portal do Desenvolvedor" : view === "finance" ? "Finanças" : view === "spreadsheet" ? "Planilhas" : view === "admin" ? "Administração de Plugins" : view === "app" ? (pluginQuery.data?.find(plugin => plugin.id === dynamicPluginId)?.name ?? "Aplicativo") : "Configurações";
   const showTaskViews = ["today", "tasks", "overdue", "week", "priority", "kanban", "calendar"].includes(view);
   const firstOfMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
   const monthGridStart = new Date(firstOfMonth); monthGridStart.setDate(1 - ((firstOfMonth.getDay() + 6) % 7));
@@ -470,7 +471,8 @@ export default function Home() {
       <div className={`content-wrap ${isGroupsRoute ? "groups-route" : ""}`}>
         {isGroupsRoute ? <Suspense fallback={<div className="loading-screen">Abrindo Grupos…</div>}><GroupsPage teamId={groupMatch ? Number(groupMatch[1]) : null} onOpenTeam={id => setLocation(`/groups/${id}`)} onBack={() => setLocation("/groups")} /></Suspense> : null}
         {!isGroupsRoute && view !== "scanner" && <div className="page-heading"><div><div className="eyebrow">{view === "today" ? new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }).toUpperCase() : view === "categories" ? "CADA COISA NO SEU LUGAR" : view === "settings" ? "DO JEITO QUE FUNCIONA PRA VOCÊ" : view === "plugins" ? "APLICATIVOS PARA O SEU ESPAÇO" : view === "finance" || view === "spreadsheet" ? "SEU ESPAÇO DE TRABALHO" : "ORGANIZE NO SEU RITMO"}</div><h1>{view === "today" ? <>{getGreeting()}, {auth.user?.name?.split(" ")[0] || "Ricardo"}<span className="heading-period">.</span></> : title}</h1><p className="page-subtitle">{view === "today" ? "Um passo de cada vez. Veja o que merece sua atenção." : view === "categories" ? "Agrupe suas tarefas por assunto e dê cor à rotina." : view === "settings" ? "Pequenos ajustes para deixar seu espaço com a sua cara." : view === "calendar" ? "Seus compromissos distribuídos ao longo do mês." : view === "kanban" ? "Mova cada tarefa entre as etapas do seu fluxo." : view === "plugins" ? "Módulos curados para ampliar o que você pode fazer." : view === "finance" || view === "spreadsheet" ? "Um módulo novo está sendo preparado para você." : "Um panorama organizado do que está na sua lista."}</p></div>{!(["plugins", "finance", "spreadsheet"] as View[]).includes(view) && <button className="button-primary heading-add" onClick={() => setEditing(null)}><Plus size={17}/> Nova tarefa</button>}</div>}
-        {!isGroupsRoute && view === "plugins" && <PluginStorePage plugins={pluginQuery.data ?? []} isLoading={pluginQuery.isLoading} isError={pluginQuery.isError} isPending={installPlugin.isPending || uninstallPlugin.isPending} onInstall={pluginId => installPlugin.mutate({ pluginId })} onUninstall={pluginId => uninstallPlugin.mutate({ pluginId })} onOpen={plugin => setLocation(plugin.route)} onRetry={() => { void pluginQuery.refetch(); }} />}
+        {!isGroupsRoute && view === "plugins" && <PluginStorePage plugins={pluginQuery.data ?? []} isLoading={pluginQuery.isLoading} isError={pluginQuery.isError} isPending={installPlugin.isPending || uninstallPlugin.isPending} onInstall={pluginId => installPlugin.mutate({ pluginId })} onUninstall={pluginId => uninstallPlugin.mutate({ pluginId })} onOpen={plugin => setLocation(plugin.route)} onRetry={() => { void pluginQuery.refetch(); }} onDeveloperPortal={() => navTo("developer")} />}
+        {!isGroupsRoute && view === "developer" && <DeveloperPortalPage onBack={() => navTo("plugins")} />}
         {!isGroupsRoute && view === "admin" && currentUserQuery.data?.role === "admin" && <AdminPluginsPage />}
         {!isGroupsRoute && view === "admin" && currentUserQuery.data && currentUserQuery.data.role !== "admin" && <div className="marketplace-empty" role="alert">Você não tem permissão para acessar esta área.</div>}
         {!isGroupsRoute && (view === "finance" || view === "spreadsheet") && <PluginPlaceholderPage pluginId={view} pluginName={view === "finance" ? "Finanças" : "Planilhas"} onBack={() => navTo("tasks")} />}

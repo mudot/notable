@@ -343,9 +343,19 @@ export const plugins = pgTable("plugins", {
 	repoUrl: varchar("repoUrl", { length: 2048 }).notNull(),
 	category: varchar("category", { length: 80 }).notNull(),
 	visibility: pluginVisibilityEnum("visibility").default("public").notNull(),
+	manifest: jsonb("manifest").$type<Record<string, unknown> | null>(),
 	status: pluginReviewStatusEnum("status").default("pending").notNull(),
 	createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ statusCreatedIdx: index("plugins_status_created_idx").on(table.status, table.createdAt), authorIdx: index("plugins_author_id_idx").on(table.authorId) }));
+
+export const developerApiKeys = pgTable("developer_api_keys", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  apiKeyHash: varchar("apiKeyHash", { length: 64 }).notNull().unique(),
+  name: varchar("name", { length: 120 }).notNull(),
+  lastUsedAt: timestamp("lastUsedAt", { withTimezone: true, mode: "date" }),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({ ownerIdx: index("developer_api_keys_user_id_idx").on(table.userId) }));
 
 export const userPlugins = pgTable("user_plugins", {
 	id: serial("id").primaryKey(),
