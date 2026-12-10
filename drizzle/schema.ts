@@ -320,6 +320,18 @@ export const taskTemplates = pgTable("task_templates", {
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerIdx: index("task_templates_user_id_idx").on(table.userId) }));
 
+export const userPlugins = pgTable("user_plugins", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  pluginId: varchar("pluginId", { length: 64 }).notNull(),
+  isEnabled: boolean("isEnabled").default(true).notNull(),
+  settingsJson: jsonb("settingsJson").$type<Record<string, unknown>>().default({}).notNull(),
+  installedAt: timestamp("installedAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({
+  ownerPluginUnique: uniqueIndex("user_plugins_user_plugin_unique").on(table.userId, table.pluginId),
+  ownerIdx: index("user_plugins_user_id_idx").on(table.userId),
+}));
+
 export const googleCalendarConnections = pgTable("google_calendar_connections", {
   id: serial("id").primaryKey(),
   userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),

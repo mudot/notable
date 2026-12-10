@@ -5,6 +5,8 @@ import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { taskBoards, taskBoardColumns, categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
+import { PLUGIN_IDS } from "../shared/pluginCatalog";
+import { installPlugin, listPlugins, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
 import { disconnectGoogleCalendar, getCalendarConnectionStatus, importGoogleEventAsTask, listCalendarMappings, listExternalGoogleCalendarEvents, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
@@ -88,6 +90,11 @@ async function assertOwnedTask(db: NonNullable<Awaited<ReturnType<typeof getDb>>
 
 export const appRouter = router({
   system: systemRouter,
+  plugin: router({
+    list: protectedProcedure.query(({ ctx }) => listPlugins(ctx.user.id)),
+    install: protectedProcedure.input(z.object({ pluginId: z.enum(PLUGIN_IDS) })).mutation(({ ctx, input }) => installPlugin(ctx.user.id, input.pluginId)),
+    uninstall: protectedProcedure.input(z.object({ pluginId: z.enum(PLUGIN_IDS) })).mutation(({ ctx, input }) => uninstallPlugin(ctx.user.id, input.pluginId)),
+  }),
   assistant: router({
     chat: protectedProcedure.input(taskAssistantInput).mutation(({ ctx, input }) => chatWithTaskAssistant(ctx.user.id, input)),
   }),

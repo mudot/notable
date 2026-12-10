@@ -6,7 +6,7 @@ import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 const Home = lazy(() => import("@/pages/Home"));
-const personalRoutes = ["/", "/today", "/tasks", "/categories", "/settings", "/overdue", "/week", "/priority", "/kanban", "/calendar", "/scanner"] as const;
+const personalRoutes = ["/", "/today", "/tasks", "/categories", "/settings", "/overdue", "/week", "/priority", "/kanban", "/calendar", "/scanner", "/plugins", "/apps/finance", "/apps/spreadsheet"] as const;
 function HomeRoute() {
   return <Suspense fallback={<div className="loading-screen">Carregando seu espaço…</div>}><Home /></Suspense>;
 }
