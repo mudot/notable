@@ -57,16 +57,28 @@ export default function TaskItemView({ node, updateAttributes, editor }: NodeVie
           }}
         />
       </label>
-      <NodeViewContent
-        as="div"
+      <div
         style={{
-          display: "block",
-          flex: "1 1 auto",
+          display: "flex",
+          flex: 1,
           minWidth: 0,
+          alignItems: "flex-start",
           wordBreak: "break-word",
           textAlign: "left",
         }}
-      />
+      >
+        <NodeViewContent
+          as="div"
+          style={{
+            display: "flex",
+            flex: 1,
+            minWidth: 0,
+            margin: 0,
+            wordBreak: "break-word",
+            textAlign: "left",
+          }}
+        />
+      </div>
     </NodeViewWrapper>
   );
 }
