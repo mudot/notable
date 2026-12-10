@@ -7,6 +7,7 @@ import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import TaskAttachmentPanel from "@/components/TaskAttachmentPanel";
+import TaskSharePopover from "@/components/TaskSharePopover";
 import type { TaskRecurrenceRule } from "../../../shared/taskRecurrence";
 
 type Outputs = inferRouterOutputs<AppRouter>;
@@ -60,13 +61,13 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
   const [draft, setDraft] = useState<TaskDraft>(emptyDraft);
   const [pendingImages, setPendingImages] = useState<PendingTaskImage[]>([]);
   const [attachmentUrls, setAttachmentUrls] = useState<Record<string, string>>({});
-  const imageAttachments = trpc.attachment.list.useQuery({ taskId: task?.id ?? 0 }, { enabled: Boolean(task) });
+  const imageAttachments = trpc.attachment.list.useQuery({ taskId: task?.id ?? 0 }, { enabled: Boolean(task && !task.sharedByName) });
   const getImageUrl = trpc.attachment.getDownloadUrl.useMutation();
   const [subtaskInput, setSubtaskInput] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [showTemplateName, setShowTemplateName] = useState(false);
   const templatesQuery = trpc.template.list.useQuery();
-  const subtasksQuery = trpc.subtask.list.useQuery({ taskId: task?.id ?? 0 }, { enabled: Boolean(task) });
+  const subtasksQuery = trpc.subtask.list.useQuery({ taskId: task?.id ?? 0 }, { enabled: Boolean(task && !task.sharedByName) });
   const createSubtask = trpc.subtask.createMany.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); setSubtaskInput(""); }, onError: error => toast.error(error.message) });
   const updateSubtask = trpc.subtask.update.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); }, onError: error => toast.error(error.message) });
   const deleteSubtask = trpc.subtask.delete.useMutation({ onSuccess: () => { void utils.subtask.list.invalidate(); }, onError: error => toast.error(error.message) });
@@ -133,6 +134,17 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
     }
   };
 
+  if (task?.sharedByName) return <div className="dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="task-dialog shared-task-dialog" role="dialog" aria-modal="true" aria-labelledby="shared-task-title">
+      <header className="dialog-header"><div><span className="eyebrow">TAREFA COMPARTILHADA</span><h2 id="shared-task-title">Detalhes da tarefa</h2></div><button className="icon-button" aria-label="Fechar" onClick={onClose}><X size={19}/></button></header>
+      <div className="shared-task-owner">Compartilhada por {task.sharedByName} · somente leitura</div>
+      <h3 className="shared-task-title">{task.title}</h3>
+      <div className="shared-task-meta"><span>Prioridade: {{ low: "Baixa", medium: "Média", high: "Alta", urgent: "Urgente" }[task.priority]}</span><span>Status: {{ todo: "A fazer", in_progress: "Em andamento", done: "Concluída" }[task.status]}</span>{task.dueAt && <span><CalendarDays size={13}/>{new Date(task.dueAt).toLocaleString("pt-BR", { dateStyle: "medium", timeStyle: "short" })}</span>}</div>
+      <div className="shared-task-content">{task.description?.trim() || "Esta tarefa não tem conteúdo adicional."}</div>
+      <footer className="dialog-footer"><span/><div className="dialog-actions"><button type="button" className="button-primary" onClick={onClose}>Fechar</button></div></footer>
+    </section>
+  </div>;
+
   return <div className="dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="task-dialog" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
       <header className="dialog-header"><div><span className="eyebrow">{task ? "DETALHES DA TAREFA" : "UM NOVO PASSO"}</span><h2 id="task-dialog-title">{task ? "Editar tarefa" : "Nova tarefa"}</h2></div><button className="icon-button" aria-label="Fechar" onClick={onClose}><X size={19}/></button></header>
@@ -164,6 +176,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
         {!task && <div className="template-save-area">{!showTemplateName ? <button type="button" className="template-save-trigger" onClick={() => setShowTemplateName(true)}><Save size={14}/> Salvar campos e checklist como modelo</button> : <div className="template-save-form"><input autoFocus maxLength={120} placeholder="Nome do modelo" value={templateName} onChange={event => setTemplateName(event.target.value)}/><button type="button" className="button-secondary" disabled={!templateName.trim() || !draft.title.trim() || saveTemplate.isPending} onClick={() => saveTemplate.mutate({ name: templateName.trim(), title: draft.title.trim(), description: draft.description || null, priority: draft.priority, categoryId: draft.categoryId, checklist: draft.checklist })}>{saveTemplate.isPending ? "Salvando…" : "Salvar modelo"}</button><button type="button" className="icon-button" aria-label="Cancelar" onClick={() => setShowTemplateName(false)}><X size={15}/></button></div>}{templatesQuery.data?.length ? <div className="saved-template-pills">{templatesQuery.data.map(model => <span key={model.id} title={`${model.checklistItems.length} subtarefas`}>{model.name}<button type="button" aria-label={`Excluir o modelo ${model.name}`} onClick={() => { if (window.confirm(`Excluir o modelo “${model.name}”?`)) deleteTemplate.mutate({ id: model.id }); }}><X size={12}/></button></span>)}</div> : null}</div>}
         <footer className="dialog-footer">{task && onDelete ? <button type="button" className="text-danger" onClick={() => { if (window.confirm(`Excluir a tarefa “${task.title}”?`)) onDelete(task.id); }}>Excluir tarefa</button> : <span/>}<div className="dialog-actions"><button type="button" className="button-quiet" onClick={onClose}>Cancelar</button><button className="button-primary" disabled={saving || !draft.title.trim()}>{saving ? "Salvando…" : task ? "Salvar alterações" : "Criar tarefa"}</button></div></footer>
       </form>
+      {task && !task.sharedByName && <TaskSharePopover taskId={task.id}/>}
     </section>
   </div>;
 }

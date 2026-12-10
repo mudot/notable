@@ -45,6 +45,8 @@ export async function createPgliteTestDb(): Promise<TestDatabase> {
     await client.exec(userPluginsMigration.replace(/--> statement-breakpoint/g, ""));
     const pluginMarketplaceMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0017_plugin_marketplace.sql"), "utf8");
     await client.exec(pluginMarketplaceMigration.replace(/--> statement-breakpoint/g, ""));
+    const taskSharesMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0018_task_shares.sql"), "utf8");
+    await client.exec(taskSharesMigration.replace(/--> statement-breakpoint/g, ""));
     const database = drizzle(client, { schema });
     installDbForTests(database as unknown as TestDatabase, () => client.close());
     return database as unknown as TestDatabase;

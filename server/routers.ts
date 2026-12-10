@@ -1,10 +1,10 @@
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
-import { taskBoards, taskBoardColumns, categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
+import { taskBoards, taskBoardColumns, categories, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
 import { installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
@@ -85,6 +85,20 @@ async function assertOwnedCategory(db: NonNullable<Awaited<ReturnType<typeof get
 async function assertOwnedTask(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, userId: number, taskId: number) {
   const [task] = await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId))).limit(1);
   if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+}
+
+function visibleTaskFields() {
+  const isShared = isNotNull(taskShares.id);
+  return {
+    ...getTableColumns(tasks),
+    userId: sql<number | null>`case when ${isShared} then null else ${tasks.userId} end`,
+    categoryId: sql<number | null>`case when ${isShared} then null else ${tasks.categoryId} end`,
+    columnId: sql<number | null>`case when ${isShared} then null else ${tasks.columnId} end`,
+    parentTaskId: sql<number | null>`case when ${isShared} then null else ${tasks.parentTaskId} end`,
+    recurrenceRule: sql<TaskRecurrenceRule | null>`case when ${isShared} then null else ${tasks.recurrenceRule} end`,
+    reminderMinutes: sql<number | null>`case when ${isShared} then null else ${tasks.reminderMinutes} end`,
+    sharedByName: sql<string | null>`case when ${isShared} then coalesce(${users.name}, 'Usuário') else null end`,
+  };
 }
 
 export const appRouter = router({
@@ -355,7 +369,45 @@ export const appRouter = router({
     }),
     list: protectedProcedure.query(async ({ ctx }) => {
       const db = await database();
-      return db.select().from(tasks).where(eq(tasks.userId, ctx.user.id)).orderBy(asc(tasks.dueAt), desc(tasks.createdAt));
+      return db.select(visibleTaskFields()).from(tasks)
+        .leftJoin(taskShares, and(eq(taskShares.taskId, tasks.id), eq(taskShares.sharedWithUserId, ctx.user.id)))
+        .leftJoin(users, eq(users.id, tasks.userId))
+        .where(or(eq(tasks.userId, ctx.user.id), isNotNull(taskShares.id)))
+        .orderBy(asc(tasks.dueAt), desc(tasks.createdAt));
+    }),
+    getById: protectedProcedure.input(z.object({ id: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      const db = await database();
+      const [task] = await db.select(visibleTaskFields()).from(tasks)
+        .leftJoin(taskShares, and(eq(taskShares.taskId, tasks.id), eq(taskShares.sharedWithUserId, ctx.user.id)))
+        .leftJoin(users, eq(users.id, tasks.userId))
+        .where(and(eq(tasks.id, input.id), or(eq(tasks.userId, ctx.user.id), isNotNull(taskShares.id))))
+        .limit(1);
+      if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+      return task;
+    }),
+    shares: protectedProcedure.input(z.object({ taskId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      const db = await database();
+      await assertOwnedTask(db, ctx.user.id, input.taskId);
+      return db.select({ id: taskShares.id, sharedWithUserId: taskShares.sharedWithUserId, name: users.name, email: users.email, createdAt: taskShares.createdAt })
+        .from(taskShares).innerJoin(users, eq(users.id, taskShares.sharedWithUserId))
+        .where(eq(taskShares.taskId, input.taskId)).orderBy(asc(taskShares.createdAt));
+    }),
+    share: protectedProcedure.input(z.object({ taskId: z.number().int().positive(), email: z.string().trim().email().max(320).transform(value => value.toLowerCase()) })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      await assertOwnedTask(db, ctx.user.id, input.taskId);
+      const [recipient] = await db.select({ id: users.id }).from(users)
+        .where(sql`lower(${users.email}) = ${input.email}`).limit(1);
+      if (!recipient) throw new TRPCError({ code: "NOT_FOUND", message: "Não encontramos uma conta com esse e-mail." });
+      if (recipient.id === ctx.user.id) throw new TRPCError({ code: "BAD_REQUEST", message: "Você já é o proprietário desta tarefa." });
+      const [created] = await db.insert(taskShares).values({ taskId: input.taskId, sharedWithUserId: recipient.id, createdById: ctx.user.id })
+        .onConflictDoNothing().returning({ id: taskShares.id });
+      return { success: true, alreadyShared: !created };
+    }),
+    unshare: protectedProcedure.input(z.object({ taskId: z.number().int().positive(), shareId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      await assertOwnedTask(db, ctx.user.id, input.taskId);
+      const removed = await db.delete(taskShares).where(and(eq(taskShares.id, input.shareId), eq(taskShares.taskId, input.taskId))).returning({ id: taskShares.id });
+      return { success: true, removed: removed.length > 0 };
     }),
     create: protectedProcedure.input(taskFields).mutation(async ({ ctx, input }) => {
       const db = await database();

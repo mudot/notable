@@ -10,6 +10,15 @@ import { getSupabaseTrpcHeaders } from "@/lib/supabaseUploadAuth";
 import "./index.css";
 
 const queryClient = new QueryClient();
+let activeSupabaseUserId: string | null | undefined;
+supabase.auth.onAuthStateChange((_event, session) => {
+  const nextUserId = session?.user.id ?? null;
+  if (activeSupabaseUserId !== undefined && activeSupabaseUserId !== nextUserId) {
+    void queryClient.cancelQueries();
+    queryClient.clear();
+  }
+  activeSupabaseUserId = nextUserId;
+});
 const redirectToLoginIfUnauthorized = (error: unknown) => {
   if (!(error instanceof TRPCClientError) || typeof window === "undefined") return;
   if (error.message === UNAUTHED_ERR_MSG) console.warn("Sessão encerrada; entre novamente.");

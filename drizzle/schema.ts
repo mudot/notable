@@ -300,6 +300,18 @@ export const tasks = pgTable("tasks", {
   updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
 }, table => ({ ownerIdx: index("tasks_user_id_idx").on(table.userId), dueIdx: index("tasks_due_at_idx").on(table.dueAt), parentIdx: index("tasks_parent_task_id_idx").on(table.parentTaskId) }));
 
+export const taskShares = pgTable("task_shares", {
+  id: serial("id").primaryKey(),
+  taskId: integer("taskId").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  sharedWithUserId: integer("sharedWithUserId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdById: integer("createdById").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({
+  taskRecipientUnique: uniqueIndex("task_shares_task_recipient_unique").on(table.taskId, table.sharedWithUserId),
+  recipientIdx: index("task_shares_recipient_id_idx").on(table.sharedWithUserId),
+  taskIdx: index("task_shares_task_id_idx").on(table.taskId),
+}));
+
 export const subtasks = pgTable("subtasks", {
   id: serial("id").primaryKey(),
   userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
