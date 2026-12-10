@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { plugins, userPlugins } from "../drizzle/schema";
 import { getDb } from "./db";
@@ -13,7 +13,7 @@ async function database() {
 export async function listPlugins(userId: number) {
   const db = await database();
   const [catalog, installations] = await Promise.all([
-    db.select().from(plugins).where(eq(plugins.status, "approved")).orderBy(asc(plugins.name)),
+    db.select().from(plugins).where(or(and(eq(plugins.visibility, "public"), eq(plugins.status, "approved")), and(eq(plugins.visibility, "private"), eq(plugins.authorId, userId)))).orderBy(asc(plugins.name)),
     db.select({ pluginId: userPlugins.pluginId, isEnabled: userPlugins.isEnabled, settingsJson: userPlugins.settingsJson, installedAt: userPlugins.installedAt }).from(userPlugins).where(eq(userPlugins.userId, userId)),
   ]);
   const installedById = new Map(installations.map(row => [row.pluginId, row]));
@@ -25,7 +25,11 @@ export async function listPlugins(userId: number) {
 
 export async function installPlugin(userId: number, pluginId: string) {
   const db = await database();
-  const [plugin] = await db.select({ id: plugins.id }).from(plugins).where(and(eq(plugins.id, pluginId), eq(plugins.status, "approved"))).limit(1);
+  const canInstall = or(
+    and(eq(plugins.visibility, "public"), eq(plugins.status, "approved")),
+    and(eq(plugins.visibility, "private"), eq(plugins.authorId, userId)),
+  );
+  const [plugin] = await db.select({ id: plugins.id }).from(plugins).where(and(eq(plugins.id, pluginId), canInstall)).limit(1);
   if (!plugin) throw new TRPCError({ code: "NOT_FOUND", message: "Plugin aprovado não encontrado no catálogo." });
   const [installation] = await db.insert(userPlugins).values({ userId, pluginId, isEnabled: true }).onConflictDoUpdate({ target: [userPlugins.userId, userPlugins.pluginId], set: { isEnabled: true } }).returning();
   return installation;
@@ -37,15 +41,15 @@ export async function uninstallPlugin(userId: number, pluginId: string) {
   return { success: true as const };
 }
 
-export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; category: string }) {
+export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; category: string; visibility: "public" | "private" }) {
   const db = await database();
-  const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...input, authorId, iconUrl: null, status: "pending" }).returning();
+  const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...input, authorId, iconUrl: null, status: input.visibility === "private" ? "approved" : "pending" }).returning();
   return plugin;
 }
 
 export async function listPendingPlugins() {
   const db = await database();
-  return db.select().from(plugins).where(eq(plugins.status, "pending")).orderBy(asc(plugins.createdAt));
+  return db.select().from(plugins).where(and(eq(plugins.visibility, "public"), eq(plugins.status, "pending"))).orderBy(asc(plugins.createdAt));
 }
 
 export async function reviewPlugin(pluginId: string, status: "approved" | "rejected") {

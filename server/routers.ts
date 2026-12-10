@@ -107,7 +107,7 @@ export const appRouter = router({
     list: protectedProcedure.query(({ ctx }) => listPlugins(ctx.user.id)),
     install: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => installPlugin(ctx.user.id, input.pluginId)),
     uninstall: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => uninstallPlugin(ctx.user.id, input.pluginId)),
-    submit: protectedProcedure.input(z.object({ name: z.string().trim().min(2).max(120), description: z.string().trim().min(20).max(1000), repoUrl: z.string().url().max(2048).refine(value => value.startsWith("https://"), "A URL do repositório deve usar HTTPS."), category: z.string().trim().min(2).max(80) })).mutation(({ ctx, input }) => submitPlugin(ctx.user.id, input)),
+    submit: protectedProcedure.input(z.object({ name: z.string().trim().min(2).max(120), description: z.string().trim().min(20).max(1000), repoUrl: z.string().url().max(2048).refine(value => value.startsWith("https://"), "A URL do repositório deve usar HTTPS."), category: z.string().trim().min(2).max(80), visibility: z.enum(["public", "private"]).default("public") })).mutation(({ ctx, input }) => submitPlugin(ctx.user.id, input)),
     admin: router({
       pending: adminProcedure.query(() => listPendingPlugins()),
       approve: adminProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ input }) => reviewPlugin(input.pluginId, "approved")),

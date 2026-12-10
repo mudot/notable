@@ -27,6 +27,7 @@ export const teamRoleEnum = pgEnum("team_role", ["owner", "admin", "member"]);
 export const teamFeedTypeEnum = pgEnum("team_feed_type", ["message", "poll", "system"]);
 export const teamNotificationTypeEnum = pgEnum("team_notification_type", ["task_assigned", "mention", "new_poll", "group_invite", "new_task", "new_message", "task_completed", "subtask_assigned"]);
 export const pluginReviewStatusEnum = pgEnum("plugin_review_status", ["pending", "approved", "rejected"]);
+export const pluginVisibilityEnum = pgEnum("plugin_visibility", ["public", "private"]);
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -341,6 +342,7 @@ export const plugins = pgTable("plugins", {
 	iconUrl: varchar("iconUrl", { length: 2048 }),
 	repoUrl: varchar("repoUrl", { length: 2048 }).notNull(),
 	category: varchar("category", { length: 80 }).notNull(),
+	visibility: pluginVisibilityEnum("visibility").default("public").notNull(),
 	status: pluginReviewStatusEnum("status").default("pending").notNull(),
 	createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ statusCreatedIdx: index("plugins_status_created_idx").on(table.status, table.createdAt), authorIdx: index("plugins_author_id_idx").on(table.authorId) }));
