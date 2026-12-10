@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BubbleMenu, EditorContent, useEditor } from "@tiptap/react";
+import { BubbleMenu, EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
+import type { NodeViewProps } from "@tiptap/react";
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
@@ -8,7 +10,7 @@ import Image from "@tiptap/extension-image";
 import Youtube from "@tiptap/extension-youtube";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
-import { Bold, CheckSquare, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
+import { Bold, CheckSquare, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, MoveDiagonal, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
 import { Extension } from "@tiptap/core";
 
 export type PendingTaskImage = { uploadId: string; file: File };
@@ -30,10 +32,59 @@ export function taskContentToPlainText(content: JSONContent): string {
   return lines.join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+function ResizableImageView({ node, updateAttributes, selected }: NodeViewProps) {
+  const imageRef = useRef<HTMLImageElement>(null);
+  const resizeStart = useRef<{ pointerX: number; width: number } | null>(null);
+  const attrs = node.attrs as { src?: string; alt?: string; title?: string; width?: number | null };
+  const width = typeof attrs.width === "number" && Number.isFinite(attrs.width) ? attrs.width : null;
+
+  const startResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const measuredWidth = imageRef.current?.getBoundingClientRect().width ?? 320;
+    resizeStart.current = { pointerX: event.clientX, width: width ?? measuredWidth };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = resizeStart.current;
+    if (!start) return;
+    const availableWidth = imageRef.current?.parentElement?.parentElement?.getBoundingClientRect().width ?? window.innerWidth;
+    const nextWidth = Math.round(Math.max(80, Math.min(availableWidth, start.width + event.clientX - start.pointerX)));
+    updateAttributes({ width: nextWidth });
+  };
+  const stopResize = () => { resizeStart.current = null; };
+  const resizeByKeyboard = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const measuredWidth = imageRef.current?.getBoundingClientRect().width ?? 320;
+    const delta = event.key === "ArrowRight" ? 16 : -16;
+    const availableWidth = imageRef.current?.parentElement?.parentElement?.getBoundingClientRect().width ?? window.innerWidth;
+    updateAttributes({ width: Math.round(Math.max(80, Math.min(availableWidth, (width ?? measuredWidth) + delta))) });
+  };
+
+  return <NodeViewWrapper as="div" className={`task-image-node${selected ? " is-selected" : ""}`}>
+    <img ref={imageRef} src={attrs.src ?? ""} alt={attrs.alt ?? ""} title={attrs.title} style={width ? { width: `${width}px` } : undefined} draggable={false} onDragStart={event => event.preventDefault()}/>
+    <button type="button" className="task-image-resize-handle" contentEditable={false} aria-label="Redimensionar imagem" title="Arraste para redimensionar · setas para ajustar" onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={stopResize} onPointerCancel={stopResize} onLostPointerCapture={stopResize} onKeyDown={resizeByKeyboard}><MoveDiagonal size={13}/></button>
+  </NodeViewWrapper>;
+}
+
 const RichImage = Image.extend({
   addAttributes() {
-    return { ...this.parent?.(), attachmentId: { default: null }, uploadId: { default: null } };
+    return {
+      ...this.parent?.(),
+      attachmentId: { default: null },
+      uploadId: { default: null },
+      width: {
+        default: null,
+        parseHTML: element => {
+          const parsed = Number(element.getAttribute("width"));
+          return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+        },
+        renderHTML: attributes => attributes.width ? { width: attributes.width } : {},
+      },
+    };
   },
+  addNodeView() { return ReactNodeViewRenderer(ResizableImageView); },
 }).configure({ inline: false, allowBase64: false });
 
 const SlashTrigger = Extension.create({
@@ -59,7 +110,7 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
   const [slashOpen, setSlashOpen] = useState(false);
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [2, 3] } }),
+      StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
       TaskList,
       TaskItem.configure({ nested: true }),
       RichImage,
@@ -135,7 +186,9 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
   };
 
   const slashCommands = useMemo(() => [
+    { label: "Título 1", icon: Heading1, run: () => editor?.chain().focus().toggleHeading({ level: 1 }).run() },
     { label: "Título 2", icon: Heading2, run: () => editor?.chain().focus().toggleHeading({ level: 2 }).run() },
+    { label: "Título 3", icon: Heading3, run: () => editor?.chain().focus().toggleHeading({ level: 3 }).run() },
     { label: "Lista com marcadores", icon: List, run: () => editor?.chain().focus().toggleBulletList().run() },
     { label: "Lista numerada", icon: ListOrdered, run: () => editor?.chain().focus().toggleOrderedList().run() },
     { label: "Checklist", icon: CheckSquare, run: () => editor?.chain().focus().toggleTaskList().run() },
