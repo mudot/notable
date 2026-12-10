@@ -30,6 +30,7 @@ function getRouteView(): View {
   return pathViews[window.location.pathname] ?? "today";
 }
 const priorityLabel = { low: "Baixa", medium: "Média", high: "Alta", urgent: "Urgente" };
+let nextOptimisticTaskId = -1;
 const dayStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const isSameDay = (a: Date, b: Date) => dayStart(a) === dayStart(b);
 const formatDue = (date: Date) => `${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "")} · ${date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
@@ -58,7 +59,7 @@ export default function Home() {
   const utils = trpc.useUtils();
   const [view, setView] = useState<View>(getRouteView);
   const [taskView, setTaskView] = useState<"list" | "kanban">("list");
-  const tasksQuery = trpc.task.list.useQuery(undefined, { enabled: auth.isAuthenticated, retry: false });
+  const tasksQuery = trpc.task.list.useQuery(undefined, { enabled: auth.isAuthenticated, retry: false, staleTime: 60_000, refetchOnWindowFocus: "always" });
   const boardQuery = trpc.taskBoard.list.useQuery(undefined, { enabled: auth.isAuthenticated && (view === "tasks" || view === "kanban"), retry: false });
   const categoriesQuery = trpc.category.list.useQuery(undefined, { enabled: auth.isAuthenticated, retry: false });
   const notificationsQuery = trpc.notifications.list.useQuery(undefined, { enabled: auth.isAuthenticated, retry: false, refetchInterval: 60_000, refetchOnWindowFocus: true });
@@ -73,7 +74,7 @@ export default function Home() {
   const calendarMappings = calendarMappingsQuery.data ?? [];
   const calendarConnected = calendarConnection.data?.connected ?? false;
   useEffect(() => { if (view === "calendar" && externalEventsQuery.dataUpdatedAt) void utils.task.list.invalidate(); }, [externalEventsQuery.dataUpdatedAt, utils.task.list, view]);
-  const [filterGroup, setFilterGroup] = useState("Hoje");
+  const [filterGroup, setFilterGroup] = useState(() => getRouteView() === "today" ? "Hoje" : "Tudo");
   const [query, setQuery] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -115,7 +116,56 @@ export default function Home() {
     await utils.task.invalidate();
     await utils.category.list.invalidate();
   };
-  const createTask = trpc.task.create.useMutation({ onSuccess: () => refresh(), onError: error => toast.error(error.message) });
+  const createTask = trpc.task.create.useMutation({
+    onMutate: async variables => {
+      await utils.task.list.cancel();
+      const now = new Date();
+      const board = utils.taskBoard.list.getData();
+      const status = variables.status ?? "todo";
+      const priority = variables.priority ?? "medium";
+      const dueAt = variables.dueAt == null ? null : variables.dueAt instanceof Date ? variables.dueAt : new Date(String(variables.dueAt));
+      const column = board?.columns.find(item => item.status === status);
+      const optimisticTask: Task = {
+        id: nextOptimisticTaskId--,
+        userId: 0,
+        categoryId: variables.categoryId ?? null,
+        columnId: column?.id ?? null,
+        title: variables.title,
+        description: variables.description ?? null,
+        contentJson: variables.contentJson as Task["contentJson"],
+        dueAt,
+        reminderMinutes: variables.reminderMinutes ?? 15,
+        priority,
+        status,
+        recurrenceRule: variables.recurrenceRule ?? null,
+        parentTaskId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      utils.task.list.setData(undefined, current => [...(current ?? []), optimisticTask]);
+      return { tempId: optimisticTask.id, optimisticTask };
+    },
+    onSuccess: async (result, _variables, context) => {
+      const confirmedTask = context ? { ...context.optimisticTask, id: result.id } : undefined;
+      utils.task.list.setData(undefined, current => {
+        if (!confirmedTask) return current;
+        if (!current) return [confirmedTask];
+        if (current.some(task => task.id === result.id)) return current.filter(task => task.id !== context.tempId);
+        let replaced = false;
+        const next = current.map(task => {
+          if (task.id !== context.tempId) return task;
+          replaced = true;
+          return confirmedTask;
+        });
+        return replaced ? next : [...next, confirmedTask];
+      });
+      await refresh();
+    },
+    onError: (error, _variables, context) => {
+      if (context) utils.task.list.setData(undefined, current => current?.filter(task => task.id !== context.tempId));
+      toast.error(error.message);
+    },
+  });
   const createInitialSubtasks = trpc.subtask.createMany.useMutation({ onError: error => toast.error(error.message) });
   const createMany = trpc.task.createMany.useMutation({ onSuccess: async result => { await refresh(); setBulkOpen(false); setBatchAdded(result.count); setLocation("/"); setView("today"); setFilterGroup("Tudo"); toast.success(`${result.count} tarefas adicionadas.`); }, onError: error => toast.error(error.message) });
   const createImageUpload = trpc.attachment.createUploadUrl.useMutation();
@@ -282,6 +332,7 @@ export default function Home() {
     const { checklist, ...fields } = draft;
     const baseContent = structuredClone(fields.contentJson);
     const payload = { ...fields, description: fields.description || null, contentJson: baseContent, dueAt: fields.dueAt };
+    if (!id) setEditing(undefined);
     try {
       let taskId = id;
       if (id) await updateTask.mutateAsync({ ...payload, id });
