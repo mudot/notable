@@ -45,6 +45,7 @@ export function PersonalTaskBoard({ board, tasks, onMove, onReorder, onCreateCol
 }) {
   const [draft, setDraft] = useState("");
   const [activeTask, setActiveTask] = useState<Task | null>(null);
+  const defaultColumnId = board.columns.find(column => column.status === "todo")?.id ?? board.columns[0]?.id;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const identifyColumn = (id: string, event: DragEndEvent) => {
     const overData = event.over?.data.current as { columnId?: number } | undefined;
@@ -71,7 +72,7 @@ export function PersonalTaskBoard({ board, tasks, onMove, onReorder, onCreateCol
   return <div className="personal-board-wrap">
     <DndContext sensors={sensors} onDragStart={(event: DragStartEvent) => { const data = event.active.data.current as { type?: string; taskId?: number } | undefined; setActiveTask(data?.type === "task" ? tasks.find(item => item.id === data.taskId) ?? null : null); }} onDragEnd={event => { dragEnd(event); setActiveTask(null); }} onDragCancel={() => setActiveTask(null)}>
       <SortableContext items={board.columns.map(column => `column-${column.id}`)} strategy={verticalListSortingStrategy}>
-        <div className="personal-board-columns">{board.columns.map(column => <SortableColumn key={column.id} column={column} tasks={tasks.filter(task => task.columnId === column.id)} onOpen={onOpen}/>)}</div>
+        <div className="personal-board-columns">{board.columns.map(column => <SortableColumn key={column.id} column={column} tasks={tasks.filter(task => task.columnId === column.id || ((task.columnId === null || task.columnId === undefined) && column.id === defaultColumnId))} onOpen={onOpen}/>)}</div>
       </SortableContext>
       <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.75, 0.25, 1)" }}>{activeTask ? <article className="personal-board-card personal-board-card-overlay"><span className="personal-board-card-handle" aria-hidden="true"><GripVertical size={14}/></span><span className="personal-board-card-title">{activeTask.title}</span>{activeTask.dueAt && <small>{new Date(activeTask.dueAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}</small>}</article> : null}</DragOverlay>
     </DndContext>

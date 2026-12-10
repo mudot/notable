@@ -112,7 +112,7 @@ export default function Home() {
 
   const refresh = async () => {
     await boardQuery.refetch();
-    await utils.task.list.invalidate();
+    await utils.task.invalidate();
     await utils.category.list.invalidate();
   };
   const createTask = trpc.task.create.useMutation({ onSuccess: () => refresh(), onError: error => toast.error(error.message) });
@@ -131,11 +131,11 @@ export default function Home() {
     onSuccess: async () => { await refresh(); setEditing(undefined); toast.success("Tarefa excluída."); },
     onError: (error, _variables, context) => {
       if (context?.previous) utils.task.list.setData(undefined, context.previous);
-      else void utils.task.list.invalidate();
+      else void utils.task.invalidate();
       toast.error(error.message);
     },
   });
-  const setStatus = trpc.task.setStatus.useMutation({ onSuccess: result => { void utils.task.list.invalidate(); if (result.nextCreated) toast.success("Tarefa concluída. A próxima ocorrência já está na sua lista."); }, onError: error => toast.error(error.message) });
+  const setStatus = trpc.task.setStatus.useMutation({ onSuccess: result => { void utils.task.invalidate(); if (result.nextCreated) toast.success("Tarefa concluída. A próxima ocorrência já está na sua lista."); }, onError: error => toast.error(error.message) });
   const moveBoardTask = trpc.taskBoard.moveTask.useMutation({
     onMutate: async ({ taskId, columnId }) => {
       await utils.task.list.cancel();
@@ -161,7 +161,7 @@ export default function Home() {
   const syncCalendarEvent = trpc.calendar.syncTask.useMutation({ onSuccess: result => { void calendarMappingsQuery.refetch(); toast.success(result.updated ? "Evento atualizado no Google Calendar." : "Tarefa enviada ao Google Calendar."); }, onError: error => toast.error(error.message) });
   const removeCalendarEvent = trpc.calendar.removeTaskEvent.useMutation({ onSuccess: () => { void calendarMappingsQuery.refetch(); toast.success("Evento removido do Google Calendar."); }, onError: error => toast.error(error.message) });
   const disconnectCalendar = trpc.calendar.disconnect.useMutation({ onSuccess: () => { void calendarConnection.refetch(); toast.success("Google Calendar desconectado."); }, onError: error => toast.error(error.message) });
-  const importCalendarEvent = trpc.calendar.importEventAsTask.useMutation({ onSuccess: result => { void utils.task.list.invalidate(); void externalEventsQuery.refetch(); toast.success(result.created ? `“${result.title}” importado como tarefa.` : `“${result.title}” já estava importado.`); }, onError: error => toast.error(error.message) });
+  const importCalendarEvent = trpc.calendar.importEventAsTask.useMutation({ onSuccess: result => { void refresh(); void externalEventsQuery.refetch(); toast.success(result.created ? `“${result.title}” importado como tarefa.` : `“${result.title}” já estava importado.`); }, onError: error => toast.error(error.message) });
   const sharePersonalTask = trpc.team.tasks.sharePersonal.useMutation({ onSuccess: async result => { if (shareTeamId) await utils.team.tasks.list.invalidate({ teamId: Number(shareTeamId) }); setShareTaskId(null); setShareTeamId(""); toast.success(`“${result.title}” compartilhada com o grupo.`); }, onError: error => toast.error(error.message) });
 
   const mappingForTask = (taskId: number) => calendarMappings.find(mapping => mapping.taskId === taskId);
