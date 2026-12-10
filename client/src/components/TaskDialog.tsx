@@ -88,6 +88,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
     return () => { active = false; };
   }, [imageAttachments.data]);
 
+  const taskId = task?.id;
   useEffect(() => {
     setDraft(task ? {
       title: task.title,
@@ -102,7 +103,10 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
       recurrenceRule: task.recurrenceRule ?? null,
     } : { ...emptyDraft(), categoryId: categories[0]?.id ?? null });
     setPendingImages([]); setSubtaskInput(""); setTemplateName(""); setShowTemplateName(false);
-  }, [task, categories]);
+  // Re-hydrate only when the dialog switches between tasks. Query refetches
+  // replace the task object while editing and must not discard the local draft.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskId]);
 
   const update = <K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => setDraft(current => ({ ...current, [key]: value }));
   const addDraftSubtask = () => {

@@ -214,7 +214,7 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
       <button type="button" className="task-content-ai" onClick={onImprove} disabled={improving}><Sparkles size={17}/>{improving ? "A melhorar…" : "Melhorar com IA"}</button>
       <input ref={imageInput} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => chooseImage(event.currentTarget.files)}/>
     </div>
-    <div className="task-content-edit-area" onClick={() => editor.commands.focus()}><EditorContent editor={editor}/></div>
+      <div className="task-content-edit-area tiptap-editor-wrapper" onClick={() => editor.commands.focus()}><EditorContent editor={editor}/></div>
     <BubbleMenu editor={editor} tippyOptions={{ duration: 100 }}>
       <div className="task-content-bubble" role="toolbar" aria-label="Formatação rápida"><button type="button" aria-label="Negrito" onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={15}/></button><button type="button" aria-label="Itálico" onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={15}/></button><button type="button" aria-label="Adicionar ligação" onClick={() => { const href = window.prompt("Endereço da ligação"); if (href && /^https?:\/\//i.test(href)) editor.chain().focus().setLink({ href }).run(); }}><Link2 size={15}/></button></div>
     </BubbleMenu>
