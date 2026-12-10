@@ -11,7 +11,7 @@ import Image from "@tiptap/extension-image";
 import Youtube from "@tiptap/extension-youtube";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
-import { Bold, CheckSquare, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, MoveDiagonal, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
+import { Bold, CheckSquare, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Loader2, MoveDiagonal, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
 import { Extension } from "@tiptap/core";
 
 export type PendingTaskImage = { uploadId: string; file: File };
@@ -31,6 +31,10 @@ export function taskContentToPlainText(content: JSONContent): string {
   };
   walk(content);
   return lines.join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export function textToImprove(selectedText: string, content: JSONContent): string {
+  return selectedText.trim() || taskContentToPlainText(content);
 }
 
 function ResizableImageView({ node, updateAttributes, selected }: NodeViewProps) {
@@ -108,7 +112,7 @@ type Props = {
   pendingImages: PendingTaskImage[];
   onPendingImages: (images: PendingTaskImage[]) => void;
   attachmentUrls?: Record<string, string>;
-  onImprove: () => void;
+  onImprove: (text: string) => Promise<string | null>;
   improving?: boolean;
 };
 
@@ -202,6 +206,22 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
   ], [editor]);
   if (!editor) return <div className="task-content-loading" role="status">A preparar editor…</div>;
 
+  const improveSelection = async () => {
+    if (improving) return;
+    const selection = editor.state.selection;
+    const selectedText = selection.empty ? "" : editor.state.doc.textBetween(selection.from, selection.to, "\n");
+    const text = textToImprove(selectedText, editor.getJSON());
+    if (!text) return;
+
+    const improvedText = (await onImprove(text))?.trim();
+    if (!improvedText) return;
+    if (selection.empty) {
+      editor.commands.setContent(legacyTextToTaskContent(improvedText));
+      return;
+    }
+    editor.chain().focus().insertContentAt({ from: selection.from, to: selection.to }, improvedText).run();
+  };
+
   return <section className="task-content-editor" aria-label="Editor de conteúdo rico">
     <div className="task-content-toolbar" role="toolbar" aria-label="Formatação do conteúdo">
       <div className="task-content-tool-group" aria-label="Formatação">
@@ -218,7 +238,7 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
         <button type="button" title="Inserir imagem" aria-label="Inserir imagem" onClick={() => imageInput.current?.click()}><ImagePlus size={20}/></button>
         <button type="button" title="Incorporar YouTube" aria-label="Incorporar YouTube" onClick={insertYoutube}><YoutubeIcon size={20}/></button>
       </div>
-      <button type="button" className="task-content-ai" onClick={onImprove} disabled={improving}><Sparkles size={17}/>{improving ? "A melhorar…" : "Melhorar com IA"}</button>
+      <button type="button" className="task-content-ai" onMouseDown={event => event.preventDefault()} onClick={() => void improveSelection()} disabled={improving} aria-busy={improving}>{improving ? <Loader2 size={17} className="task-content-ai-spinner"/> : <Sparkles size={17} />}{improving ? "A melhorar…" : "Melhorar com IA"}</button>
       <input ref={imageInput} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => chooseImage(event.currentTarget.files)}/>
     </div>
       <div className="task-content-edit-area tiptap-editor-wrapper" onClick={() => editor.commands.focus()}><EditorContent editor={editor}/></div>
