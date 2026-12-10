@@ -6,7 +6,7 @@ import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 const Home = lazy(() => import("@/pages/Home"));
-const personalRoutes = ["/", "/today", "/tasks", "/categories", "/settings", "/overdue", "/week", "/priority", "/kanban", "/calendar", "/scanner", "/plugins", "/apps/finance", "/apps/spreadsheet"] as const;
+const personalRoutes = ["/", "/today", "/tasks", "/categories", "/settings", "/overdue", "/week", "/priority", "/kanban", "/calendar", "/scanner", "/plugins", "/apps/finance", "/apps/spreadsheet", "/admin/plugins"] as const;
 function HomeRoute() {
   return <Suspense fallback={<div className="loading-screen">Carregando seu espaço…</div>}><Home /></Suspense>;
 }
@@ -22,6 +22,7 @@ function Router() {
     <Route path="/groups">{() => <Suspense fallback={<div className="loading-screen">Abrindo Grupos…</div>}><Home /></Suspense>}</Route>
     <Route path="/groups/:id">{() => <Suspense fallback={<div className="loading-screen">Abrindo Grupo…</div>}><Home /></Suspense>}</Route>
     {personalRoutes.map(path => <Route key={path} path={path} component={HomeRoute} />)}
+    <Route path="/apps/:pluginId" component={HomeRoute} />
     <Route path="/404" component={NotFound} />
     <Route component={NotFound} />
   </Switch>;

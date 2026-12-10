@@ -1,0 +1,14 @@
+import { useEffect } from "react";
+import { Check, LoaderCircle, ShieldCheck, X } from "lucide-react";
+import { toast } from "sonner";
+import { trpc } from "@/lib/trpc";
+
+export default function AdminPluginsPage() {
+  const utils = trpc.useUtils();
+  const pending = trpc.plugin.admin.pending.useQuery(undefined, { retry: false });
+  const refresh = () => void utils.plugin.admin.pending.invalidate();
+  const approve = trpc.plugin.admin.approve.useMutation({ onSuccess: async () => { await refresh(); await utils.plugin.list.invalidate(); toast.success("Plugin aprovado e publicado na loja."); }, onError: e => toast.error(e.message) });
+  const reject = trpc.plugin.admin.reject.useMutation({ onSuccess: refresh, onError: e => toast.error(e.message) });
+  useEffect(() => { if (pending.error) toast.error(pending.error.message); }, [pending.error]);
+  return <section className="admin-plugins-page"><div className="admin-plugins-heading"><span className="admin-shield"><ShieldCheck size={22}/></span><div><span className="eyebrow">CENTRAL DE MODERAÇÃO</span><h2>Revisão de plugins</h2><p>Avalie as propostas antes de publicá-las para a comunidade.</p></div></div>{pending.isLoading ? <div className="plugin-store-state"><LoaderCircle className="plugin-spinner"/>Carregando propostas…</div> : pending.isError ? <div className="plugin-store-state" role="alert">Acesso restrito a administradores ou erro ao carregar.</div> : pending.data?.length ? <div className="admin-plugin-list">{pending.data.map(plugin => <article className="admin-plugin-card" key={plugin.id}><div className="admin-plugin-info"><span className="admin-plugin-category">{plugin.category}</span><h3>{plugin.name}</h3><p>{plugin.description}</p><a href={plugin.repoUrl} target="_blank" rel="noreferrer">{plugin.repoUrl}</a><small>Enviado em {new Date(plugin.createdAt).toLocaleDateString("pt-BR")}</small></div><div className="admin-plugin-actions"><button type="button" className="button-primary" onClick={() => approve.mutate({ pluginId: plugin.id })} disabled={approve.isPending || reject.isPending}><Check size={16}/> Aprovar</button><button type="button" className="button-secondary" onClick={() => reject.mutate({ pluginId: plugin.id })} disabled={approve.isPending || reject.isPending}><X size={16}/> Rejeitar</button></div></article>)}</div> : <div className="marketplace-empty">Nenhuma submissão pendente. A loja está em dia.</div>}</section>;
+}

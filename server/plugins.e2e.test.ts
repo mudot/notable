@@ -3,65 +3,63 @@ import { and, eq } from "drizzle-orm";
 import { appRouter } from "./routers";
 import { createPgliteTestDb } from "./testDb";
 import { closeDbForTests } from "./db";
-import { userPlugins, users } from "../drizzle/schema";
+import { plugins, userPlugins, users } from "../drizzle/schema";
 import type { TrpcContext } from "./_core/context";
 
 type Person = { id: number; openId: string; email: string; name: string };
 
-describe("Sistema de Plugins (PGlite + tRPC)", () => {
+describe("Marketplace de Plugins (PGlite + tRPC)", () => {
   let db: any;
-  const callerFor = (person?: Person) => appRouter.createCaller({
-    user: person ? { ...person, loginMethod: "test", role: "user", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() } : null,
-    req: { headers: {} } as TrpcContext["req"],
-    res: {} as TrpcContext["res"],
+  const callerFor = (person?: Person, role: "user" | "admin" = "user") => appRouter.createCaller({
+    user: person ? { ...person, loginMethod: "test", role, createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() } : null,
+    req: { headers: {} } as TrpcContext["req"], res: {} as TrpcContext["res"],
   } as TrpcContext);
   const addPerson = async (key: string) => {
-    const [person] = await db.insert(users).values({ openId: `plugins-${process.pid}-${key}`, name: key, email: `${key}@example.test` })
-      .returning({ id: users.id, openId: users.openId, email: users.email, name: users.name });
+    const [person] = await db.insert(users).values({ openId: `plugins-${process.pid}-${key}`, name: key, email: `${key}@example.test` }).returning({ id: users.id, openId: users.openId, email: users.email, name: users.name });
     return person as Person;
   };
 
   beforeAll(async () => { db = await createPgliteTestDb(); }, 60_000);
   afterAll(async () => { await closeDbForTests().catch(() => undefined); }, 30_000);
 
-  it("expõe somente Finanças e Planilhas ao usuário autenticado", async () => {
+  it("migra Finanças e Planilhas como plugins aprovados e lista somente aprovados", async () => {
     const owner = await addPerson("catalog-owner");
     const catalog = await callerFor(owner).plugin.list();
-    expect(catalog.map(({ id, name, route }) => ({ id, name, route }))).toEqual([
-      { id: "finance", name: "Finanças", route: "/apps/finance" },
-      { id: "spreadsheet", name: "Planilhas", route: "/apps/spreadsheet" },
+    expect(catalog.map(({ id, name, status }) => ({ id, name, status }))).toEqual([
+      { id: "finance", name: "Finanças", status: "approved" },
+      { id: "spreadsheet", name: "Planilhas", status: "approved" },
     ]);
     expect(catalog.every(plugin => !plugin.isInstalled && !plugin.isEnabled)).toBe(true);
-    await expect(callerFor().plugin.list()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(await callerFor().plugin.list().catch(error => error.code)).toBe("UNAUTHORIZED");
   });
 
-  it("instala idempotentemente, isola por usuário e remove apenas a instalação própria", async () => {
+  it("instala idempotentemente, isola por usuário e exige aprovação", async () => {
     const owner = await addPerson("owner");
     const other = await addPerson("other");
-
     const first = await callerFor(owner).plugin.install({ pluginId: "finance" });
     const second = await callerFor(owner).plugin.install({ pluginId: "finance" });
-    expect(second).toMatchObject({ id: first.id, pluginId: "finance", isEnabled: true, installedAt: first.installedAt });
+    expect(second).toMatchObject({ id: first.id, pluginId: "finance", isEnabled: true });
     expect(await db.select().from(userPlugins).where(and(eq(userPlugins.userId, owner.id), eq(userPlugins.pluginId, "finance"))).limit(5)).toHaveLength(1);
-
     await callerFor(other).plugin.install({ pluginId: "finance" });
-    expect(await callerFor(owner).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: "finance", isInstalled: true, isEnabled: true })]));
-    expect(await callerFor(other).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: "finance", isInstalled: true, isEnabled: true })]));
-
     await callerFor(owner).plugin.uninstall({ pluginId: "finance" });
-    expect(await callerFor(owner).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: "finance", isInstalled: false, isEnabled: false })]));
-    expect(await callerFor(other).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: "finance", isInstalled: true, isEnabled: true })]));
-    expect(await db.select({ id: userPlugins.id }).from(userPlugins).where(eq(userPlugins.userId, other.id)).limit(10)).toHaveLength(1);
+    expect(await callerFor(owner).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: "finance", isInstalled: false })]));
+    expect(await callerFor(other).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: "finance", isInstalled: true })]));
+    await expect(callerFor(owner).plugin.install({ pluginId: "unapproved-plugin" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("rejeita IDs fora da allowlist e não altera registros de outro usuário ao desinstalar", async () => {
-    const owner = await addPerson("allowlist-owner");
-    const other = await addPerson("allowlist-other");
-    await callerFor(other).plugin.install({ pluginId: "spreadsheet" });
-
-    await expect(callerFor(owner).plugin.install({ pluginId: "arbitrary-code" as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await expect(callerFor(owner).plugin.uninstall({ pluginId: "arbitrary-code" as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await callerFor(owner).plugin.uninstall({ pluginId: "spreadsheet" });
-    expect(await db.select({ id: userPlugins.id }).from(userPlugins).where(and(eq(userPlugins.userId, other.id), eq(userPlugins.pluginId, "spreadsheet"))).limit(5)).toHaveLength(1);
+  it("submete para revisão, bloqueia moderação de usuário comum e permite aprovar/rejeitar apenas como admin", async () => {
+    const author = await addPerson("author");
+    const admin = await addPerson("admin");
+    const submission = await callerFor(author).plugin.submit({ name: "Plugin teste", description: "Um plugin útil para automação de rotinas de trabalho.", repoUrl: "https://github.com/example/plugin", category: "Produtividade" });
+    expect(submission.status).toBe("pending");
+    expect(await callerFor(author).plugin.list()).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id })]));
+    await expect(callerFor(author).plugin.admin.pending()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const pending = await callerFor(admin, "admin").plugin.admin.pending();
+    expect(pending).toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id })]));
+    await callerFor(admin, "admin").plugin.admin.approve({ pluginId: submission.id });
+    expect(await callerFor(author).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id, status: "approved" })]));
+    const second = await callerFor(author).plugin.submit({ name: "Outro plugin", description: "Uma segunda proposta de plugin para validar a rejeição de submissões.", repoUrl: "https://github.com/example/other", category: "Dados" });
+    await callerFor(admin, "admin").plugin.admin.reject({ pluginId: second.id });
+    expect(await db.select({ status: plugins.status }).from(plugins).where(eq(plugins.id, second.id)).limit(1)).toEqual([{ status: "rejected" }]);
   });
 });

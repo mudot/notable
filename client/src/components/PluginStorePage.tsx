@@ -1,41 +1,22 @@
-import { ArrowUpRight, Blocks, Check, LoaderCircle, Store, Table2, Wallet } from "lucide-react";
+import { useState } from "react";
+import { ArrowUpRight, Blocks, Check, LoaderCircle, PackagePlus, Store, X } from "lucide-react";
+import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
-import type { PluginId } from "@shared/pluginCatalog";
+import { trpc } from "@/lib/trpc";
 
 type Plugin = inferRouterOutputs<AppRouter>["plugin"]["list"][number];
-type Props = {
-  plugins: Plugin[];
-  isLoading: boolean;
-  isError: boolean;
-  isPending: boolean;
-  onInstall: (pluginId: PluginId) => void;
-  onUninstall: (pluginId: PluginId) => void;
-  onOpen: (plugin: Plugin) => void;
-  onRetry: () => void;
-};
-
-function PluginIcon({ id, size = 20 }: { id: PluginId; size?: number }) {
-  return id === "finance" ? <Wallet size={size} /> : <Table2 size={size} />;
-}
+type Props = { plugins: Plugin[]; isLoading: boolean; isError: boolean; isPending: boolean; onInstall: (pluginId: string) => void; onUninstall: (pluginId: string) => void; onOpen: (plugin: Plugin) => void; onRetry: () => void };
 
 export default function PluginStorePage({ plugins, isLoading, isError, isPending, onInstall, onUninstall, onOpen, onRetry }: Props) {
-  return <section className="plugin-store-page">
-    <div className="plugin-store-intro">
-      <span className="plugin-store-mark"><Store size={19}/></span>
-      <div><span className="eyebrow">EXPANDA SEU ESPAÇO</span><h2>Encontre seu próximo fluxo</h2><p>Instale módulos aprovados e acesse-os direto pela navegação lateral.</p></div>
-    </div>
-    {isLoading ? <div className="plugin-store-state" role="status"><LoaderCircle size={18} className="plugin-spinner"/>Carregando catálogo…</div>
-      : isError ? <div className="plugin-store-state" role="alert"><p>Não foi possível carregar a loja agora.</p><button type="button" className="button-secondary" onClick={onRetry}>Tentar novamente</button></div>
-      : <div className="plugin-store-grid">{plugins.map(plugin => <article className="plugin-card" key={plugin.id}>
-        <div className={`plugin-card-icon plugin-${plugin.id}`}><PluginIcon id={plugin.id}/></div>
-        <span className="plugin-card-category">{plugin.category}</span>
-        <h3>{plugin.name}</h3><p>{plugin.description}</p>
-        <div className="plugin-card-footer">{plugin.isInstalled && plugin.isEnabled
-          ? <><button type="button" className="button-primary plugin-open" onClick={() => onOpen(plugin)}>Abrir <ArrowUpRight size={15}/></button><button type="button" className="button-quiet plugin-remove" onClick={() => onUninstall(plugin.id)} disabled={isPending}>Desinstalar</button></>
-          : <button type="button" className="button-primary" onClick={() => onInstall(plugin.id)} disabled={isPending}>{isPending ? <LoaderCircle size={15} className="plugin-spinner"/> : <Blocks size={15}/>}Instalar</button>}
-          {plugin.isInstalled && <span className="plugin-installed"><Check size={13}/> Instalado</span>}
-        </div>
-      </article>)}</div>}
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", description: "", repoUrl: "", category: "Produtividade" });
+  const utils = trpc.useUtils();
+  const submit = trpc.plugin.submit.useMutation({ onSuccess: async () => { await utils.plugin.invalidate(); setPublishOpen(false); setForm({ name: "", description: "", repoUrl: "", category: "Produtividade" }); toast.success("Plugin enviado para revisão."); }, onError: error => toast.error(error.message) });
+  return <section className="marketplace-page" aria-labelledby="marketplace-title">
+    <header className="marketplace-hero"><div className="marketplace-hero-copy"><span className="marketplace-kicker"><Store size={15}/> NOTABLE MARKETPLACE</span><h2 id="marketplace-title">Um espaço para<br/><em>novas possibilidades.</em></h2><p>Descubra ferramentas feitas para ampliar seu jeito de trabalhar.</p><button type="button" className="marketplace-publish" onClick={() => setPublishOpen(true)}><PackagePlus size={17}/> Publicar meu Plugin</button></div><div className="marketplace-hero-art" aria-hidden="true"><div className="marketplace-orbit orbit-one"/><div className="marketplace-orbit orbit-two"/><div className="marketplace-tile tile-main"><Blocks size={42}/></div><div className="marketplace-tile tile-small"><Check size={21}/></div></div></header>
+    <div className="marketplace-section-heading"><div><span className="eyebrow">CATÁLOGO</span><h3>Explore os aplicativos</h3></div><span>{plugins.length} {plugins.length === 1 ? "aplicativo" : "aplicativos"}</span></div>
+    {isLoading ? <div className="plugin-store-state" role="status"><LoaderCircle size={18} className="plugin-spinner"/>Carregando catálogo…</div> : isError ? <div className="plugin-store-state" role="alert"><p>Não foi possível carregar a loja agora.</p><button type="button" className="button-secondary" onClick={onRetry}>Tentar novamente</button></div> : plugins.length === 0 ? <div className="marketplace-empty">Novos aplicativos aprovados aparecerão aqui. <button type="button" onClick={() => setPublishOpen(true)}>Envie sua proposta.</button></div> : <div className="marketplace-grid">{plugins.map(plugin => <article className="marketplace-card" key={plugin.id}><div className="marketplace-card-top"><div className={`marketplace-icon ${plugin.id === "finance" ? "marketplace-icon-finance" : plugin.id === "spreadsheet" ? "marketplace-icon-sheet" : ""}`}>{plugin.iconUrl ? <img src={plugin.iconUrl} alt=""/> : <Blocks size={23}/>}</div><span className="marketplace-category">{plugin.category}</span></div><h4>{plugin.name}</h4><p className="marketplace-description">{plugin.description}</p><div className="marketplace-card-bottom"><span className="marketplace-author">{plugin.authorId ? "Comunidade" : "Notable"}</span>{plugin.isInstalled && plugin.isEnabled ? <><button type="button" className="marketplace-pill marketplace-open" onClick={() => onOpen(plugin)}>Abrir <ArrowUpRight size={15}/></button><button type="button" className="marketplace-uninstall" onClick={() => onUninstall(plugin.id)} disabled={isPending}>Remover</button></> : <button type="button" className="marketplace-pill" onClick={() => onInstall(plugin.id)} disabled={isPending}>{isPending ? <LoaderCircle size={15} className="plugin-spinner"/> : "Instalar"}</button>}</div></article>)}</div>}
+    {publishOpen && <div className="dialog-backdrop" role="presentation" onMouseDown={e => e.target === e.currentTarget && setPublishOpen(false)}><section className="task-dialog plugin-submit-dialog" role="dialog" aria-modal="true" aria-labelledby="plugin-submit-title"><header className="dialog-header"><div><span className="eyebrow">CONTRIBUA COM A COMUNIDADE</span><h2 id="plugin-submit-title">Publicar um plugin</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setPublishOpen(false)}><X size={18}/></button></header><p className="plugin-submit-help">Sua proposta será revisada antes de aparecer publicamente na loja.</p><form onSubmit={e => { e.preventDefault(); submit.mutate(form); }}><label>Nome<input required minLength={2} maxLength={120} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })}/></label><label>Descrição<textarea required minLength={20} maxLength={1000} rows={4} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })}/></label><label>URL do repositório<input required type="url" maxLength={2048} placeholder="https://github.com/usuario/plugin" value={form.repoUrl} onChange={e => setForm({ ...form, repoUrl: e.target.value })}/></label><label>Categoria<input required minLength={2} maxLength={80} value={form.category} onChange={e => setForm({ ...form, category: e.target.value })}/></label><footer className="dialog-footer"><button type="button" className="button-quiet" onClick={() => setPublishOpen(false)}>Cancelar</button><button type="submit" className="button-primary" disabled={submit.isPending}>{submit.isPending ? "Enviando…" : "Enviar para revisão"}</button></footer></form></section></div>}
   </section>;
 }

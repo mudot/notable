@@ -18,7 +18,8 @@
     "dev:static": "vite --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
     "build:static": "vite build",
     "db:push:dev": "tsx scripts/dev-db-command.ts push",
-    "db:migrate:dev": "tsx scripts/dev-db-command.ts migrate"
+    "db:migrate:dev": "tsx scripts/dev-db-command.ts migrate",
+    "seed:admin:dev": "tsx scripts/seed-admin.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",

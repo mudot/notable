@@ -2,11 +2,10 @@ import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
-import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { taskBoards, taskBoardColumns, categories, subtasks, tasks, taskTemplates } from "../drizzle/schema";
-import { PLUGIN_IDS } from "../shared/pluginCatalog";
-import { installPlugin, listPlugins, uninstallPlugin } from "./pluginService";
+import { installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
 import { disconnectGoogleCalendar, getCalendarConnectionStatus, importGoogleEventAsTask, listCalendarMappings, listExternalGoogleCalendarEvents, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
@@ -92,8 +91,14 @@ export const appRouter = router({
   system: systemRouter,
   plugin: router({
     list: protectedProcedure.query(({ ctx }) => listPlugins(ctx.user.id)),
-    install: protectedProcedure.input(z.object({ pluginId: z.enum(PLUGIN_IDS) })).mutation(({ ctx, input }) => installPlugin(ctx.user.id, input.pluginId)),
-    uninstall: protectedProcedure.input(z.object({ pluginId: z.enum(PLUGIN_IDS) })).mutation(({ ctx, input }) => uninstallPlugin(ctx.user.id, input.pluginId)),
+    install: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => installPlugin(ctx.user.id, input.pluginId)),
+    uninstall: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => uninstallPlugin(ctx.user.id, input.pluginId)),
+    submit: protectedProcedure.input(z.object({ name: z.string().trim().min(2).max(120), description: z.string().trim().min(20).max(1000), repoUrl: z.string().url().max(2048).refine(value => value.startsWith("https://"), "A URL do repositório deve usar HTTPS."), category: z.string().trim().min(2).max(80) })).mutation(({ ctx, input }) => submitPlugin(ctx.user.id, input)),
+    admin: router({
+      pending: adminProcedure.query(() => listPendingPlugins()),
+      approve: adminProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ input }) => reviewPlugin(input.pluginId, "approved")),
+      reject: adminProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ input }) => reviewPlugin(input.pluginId, "rejected")),
+    }),
   }),
   assistant: router({
     chat: protectedProcedure.input(taskAssistantInput).mutation(({ ctx, input }) => chatWithTaskAssistant(ctx.user.id, input)),

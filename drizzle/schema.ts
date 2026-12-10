@@ -26,6 +26,7 @@ export const calendarSyncDirectionEnum = pgEnum("calendar_sync_direction", ["app
 export const teamRoleEnum = pgEnum("team_role", ["owner", "admin", "member"]);
 export const teamFeedTypeEnum = pgEnum("team_feed_type", ["message", "poll", "system"]);
 export const teamNotificationTypeEnum = pgEnum("team_notification_type", ["task_assigned", "mention", "new_poll", "group_invite", "new_task", "new_message", "task_completed", "subtask_assigned"]);
+export const pluginReviewStatusEnum = pgEnum("plugin_review_status", ["pending", "approved", "rejected"]);
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -320,10 +321,22 @@ export const taskTemplates = pgTable("task_templates", {
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerIdx: index("task_templates_user_id_idx").on(table.userId) }));
 
+export const plugins = pgTable("plugins", {
+	id: varchar("id", { length: 64 }).primaryKey(),
+	name: varchar("name", { length: 120 }).notNull(),
+	description: varchar("description", { length: 1000 }).notNull(),
+	authorId: integer("authorId").references(() => users.id, { onDelete: "set null" }),
+	iconUrl: varchar("iconUrl", { length: 2048 }),
+	repoUrl: varchar("repoUrl", { length: 2048 }).notNull(),
+	category: varchar("category", { length: 80 }).notNull(),
+	status: pluginReviewStatusEnum("status").default("pending").notNull(),
+	createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({ statusCreatedIdx: index("plugins_status_created_idx").on(table.status, table.createdAt), authorIdx: index("plugins_author_id_idx").on(table.authorId) }));
+
 export const userPlugins = pgTable("user_plugins", {
-  id: serial("id").primaryKey(),
-  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
-  pluginId: varchar("pluginId", { length: 64 }).notNull(),
+	id: serial("id").primaryKey(),
+	userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+	pluginId: varchar("pluginId", { length: 64 }).notNull().references(() => plugins.id, { onDelete: "cascade" }),
   isEnabled: boolean("isEnabled").default(true).notNull(),
   settingsJson: jsonb("settingsJson").$type<Record<string, unknown>>().default({}).notNull(),
   installedAt: timestamp("installedAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),

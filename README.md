@@ -110,3 +110,12 @@ O carregamento das páginas usa divisão por rota e os vendors principais são s
 ## Acessibilidade
 
 Os botões de ação compostos apenas por ícones têm nomes acessíveis (`aria-label`), incluindo controles de tarefa, anexos, navegação, conta e fechamento de diálogos. Os controles interativos exibem um contorno de foco `:focus-visible` de alto contraste nos temas claro e escuro. Os atalhos de teclado `N`, `Esc` e `/` também estão documentados acima.
+
+
+## Marketplace de Plugins
+
+A loja lê do catálogo PostgreSQL somente plugins com status `approved`; Finanças e Planilhas mantêm os IDs `finance` e `spreadsheet` e são incluídos como aprovados pela migration `0017_plugin_marketplace.sql`. Novas propostas são gravadas como `pending` e só podem ser aprovadas ou rejeitadas por uma conta com `users.role = 'admin'`, através de `/admin/plugins`. A migration adiciona a chave estrangeira de `user_plugins.pluginId` ao catálogo sem recriar a tabela de instalações. Revise a migration e aplique-a somente no banco DEV isolado, seguindo as salvaguardas na seção de ambientes; não aplique em produção sem autorização explícita.
+
+### Provisionar administrador em DEV
+
+O script `pnpm seed:admin:dev` cria a conta Auth e promove a linha correspondente em `users`. Configure no ambiente isolado de desenvolvimento, sem adicionar valores ao Git: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DATABASE_URL`, `ADMIN_PASSWORD` (mínimo de 20 caracteres, fornecida por secret manager ou variável de ambiente), `SUPABASE_ENV=development` e `ALLOW_ADMIN_SEED_DEV=YES`. `ADMIN_EMAIL` é opcional e assume `ricardogomes@live.com`; não há senha padrão embutida no script. Antes de executar, confirme que URL de Auth e conexão SQL identificam o mesmo projeto Supabase DEV isolado. O script recusa `NODE_ENV=production`, o ref de produção conhecido, usuário de banco incompatível e execução sem a confirmação explícita de DEV. Nunca use `SUPABASE_SERVICE_ROLE_KEY` no frontend, não passe a senha na linha de comando e não execute o seed com credenciais cujo isolamento não tenha sido verificado.

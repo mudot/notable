@@ -1,7 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { PLUGIN_CATALOG, type PluginId } from "../shared/pluginCatalog";
-import { userPlugins } from "../drizzle/schema";
+import { plugins, userPlugins } from "../drizzle/schema";
 import { getDb } from "./db";
 
 async function database() {
@@ -12,43 +12,45 @@ async function database() {
 
 export async function listPlugins(userId: number) {
   const db = await database();
-  const installations = await db.select({
-    pluginId: userPlugins.pluginId,
-    isEnabled: userPlugins.isEnabled,
-    settingsJson: userPlugins.settingsJson,
-    installedAt: userPlugins.installedAt,
-  }).from(userPlugins).where(eq(userPlugins.userId, userId)).orderBy(asc(userPlugins.pluginId));
-  const installedById = new Map(installations.map(installation => [installation.pluginId, installation]));
-
-  return PLUGIN_CATALOG.map(plugin => {
+  const [catalog, installations] = await Promise.all([
+    db.select().from(plugins).where(eq(plugins.status, "approved")).orderBy(asc(plugins.name)),
+    db.select({ pluginId: userPlugins.pluginId, isEnabled: userPlugins.isEnabled, settingsJson: userPlugins.settingsJson, installedAt: userPlugins.installedAt }).from(userPlugins).where(eq(userPlugins.userId, userId)),
+  ]);
+  const installedById = new Map(installations.map(row => [row.pluginId, row]));
+  return catalog.map(plugin => {
     const installation = installedById.get(plugin.id);
-    return {
-      ...plugin,
-      isInstalled: Boolean(installation),
-      isEnabled: installation?.isEnabled ?? false,
-      settingsJson: installation?.settingsJson ?? {},
-      installedAt: installation?.installedAt ?? null,
-    };
+    return { ...plugin, route: `/apps/${plugin.id}`, isInstalled: Boolean(installation), isEnabled: installation?.isEnabled ?? false, settingsJson: installation?.settingsJson ?? {}, installedAt: installation?.installedAt ?? null };
   });
 }
 
-export async function installPlugin(userId: number, pluginId: PluginId) {
-  if (!PLUGIN_CATALOG.some(plugin => plugin.id === pluginId)) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "Plugin não disponível no catálogo." });
-  }
+export async function installPlugin(userId: number, pluginId: string) {
   const db = await database();
-  const [installation] = await db.insert(userPlugins)
-    .values({ userId, pluginId, isEnabled: true })
-    .onConflictDoUpdate({
-      target: [userPlugins.userId, userPlugins.pluginId],
-      set: { isEnabled: true },
-    })
-    .returning({ id: userPlugins.id, pluginId: userPlugins.pluginId, isEnabled: userPlugins.isEnabled, installedAt: userPlugins.installedAt });
+  const [plugin] = await db.select({ id: plugins.id }).from(plugins).where(and(eq(plugins.id, pluginId), eq(plugins.status, "approved"))).limit(1);
+  if (!plugin) throw new TRPCError({ code: "NOT_FOUND", message: "Plugin aprovado não encontrado no catálogo." });
+  const [installation] = await db.insert(userPlugins).values({ userId, pluginId, isEnabled: true }).onConflictDoUpdate({ target: [userPlugins.userId, userPlugins.pluginId], set: { isEnabled: true } }).returning();
   return installation;
 }
 
-export async function uninstallPlugin(userId: number, pluginId: PluginId) {
+export async function uninstallPlugin(userId: number, pluginId: string) {
   const db = await database();
   await db.delete(userPlugins).where(and(eq(userPlugins.userId, userId), eq(userPlugins.pluginId, pluginId)));
   return { success: true as const };
+}
+
+export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; category: string }) {
+  const db = await database();
+  const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...input, authorId, iconUrl: null, status: "pending" }).returning();
+  return plugin;
+}
+
+export async function listPendingPlugins() {
+  const db = await database();
+  return db.select().from(plugins).where(eq(plugins.status, "pending")).orderBy(asc(plugins.createdAt));
+}
+
+export async function reviewPlugin(pluginId: string, status: "approved" | "rejected") {
+  const db = await database();
+  const [plugin] = await db.update(plugins).set({ status }).where(and(eq(plugins.id, pluginId), eq(plugins.status, "pending"))).returning();
+  if (!plugin) throw new TRPCError({ code: "NOT_FOUND", message: "Submissão pendente não encontrada." });
+  return plugin;
 }
