@@ -29,10 +29,7 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
     return url.toString();
   }, [entrypoint, theme, pluginToken]);
   const pluginOrigin = useMemo(() => { try { return entrypoint ? new URL(entrypoint).origin : null; } catch { return null; } }, [entrypoint]);
-  const permissions = useMemo(() => {
-    const manifest = plugin?.manifest && typeof plugin.manifest === "object" ? plugin.manifest as Record<string, unknown> : {};
-    return new Set(Array.isArray(manifest.permissions) ? manifest.permissions.filter((value): value is string => typeof value === "string") : []);
-  }, [plugin?.manifest]);
+  const permissions = useMemo(() => new Set(plugin?.permissions ?? []), [plugin?.permissions]);
 
   useEffect(() => {
     const frame = document.querySelector<HTMLIFrameElement>(".plugin-renderer-frame");
@@ -58,6 +55,7 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
             respond(await createTask.mutateAsync(request.payload as Parameters<typeof createTask.mutateAsync>[0]));
             break;
           case "GET_USER":
+            if (!permissions.has("read:profile")) throw new Error("Permissão negada: read:profile");
             respond(user ? { id: user.id, name: user.name } : null);
             break;
           default: throw new Error("Ação de plugin desconhecida.");

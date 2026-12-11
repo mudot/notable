@@ -12,7 +12,7 @@ const manifestSchema = z.object({
   repo_url: z.string().url().max(2048).refine(v => v.startsWith("https://")),
   category: z.string().trim().min(2).max(80).default("Developer tools"),
   entrypoint_url: z.string().url().max(2048).refine(v => v.startsWith("https://")),
-  permissions: z.array(z.enum(["storage", "read:tasks", "write:tasks", "tasks:read", "tasks:write"])).max(16).default([]),
+  permissions: z.array(z.enum(["storage", "read:tasks", "write:tasks", "tasks:read", "tasks:write", "read:profile"])).max(16).default([]),
   visibility: z.enum(["public", "private"]).default("public"),
 }).passthrough();
 

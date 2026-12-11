@@ -19,8 +19,14 @@ export async function listPlugins(userId: number) {
   const installedById = new Map(installations.map(row => [row.pluginId, row]));
   return catalog.map(plugin => {
     const installation = installedById.get(plugin.id);
-    return { ...plugin, isAuthor: plugin.authorId === userId, route: `/apps/${plugin.id}`, isInstalled: Boolean(installation), isEnabled: installation?.isEnabled ?? false, settingsJson: installation?.settingsJson ?? {}, installedAt: installation?.installedAt ?? null };
+    return { ...plugin, permissions: getManifestPermissions(plugin.manifest), isAuthor: plugin.authorId === userId, route: `/apps/${plugin.id}`, isInstalled: Boolean(installation), isEnabled: installation?.isEnabled ?? false, settingsJson: installation?.settingsJson ?? {}, installedAt: installation?.installedAt ?? null };
   });
+}
+
+function getManifestPermissions(manifest: unknown): string[] {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return [];
+  const permissions = (manifest as Record<string, unknown>).permissions;
+  return Array.isArray(permissions) ? permissions.filter((value): value is string => typeof value === "string") : [];
 }
 
 function getEntrypointUrl(manifest: unknown): string | null {
@@ -41,7 +47,7 @@ export async function getPlugin(userId: number, pluginId: string) {
   const [installation] = await db.select({ isEnabled: userPlugins.isEnabled }).from(userPlugins)
     .where(and(eq(userPlugins.userId, userId), eq(userPlugins.pluginId, pluginId))).limit(1);
   if (!installation?.isEnabled) throw new TRPCError({ code: "NOT_FOUND", message: "Instale o plugin para abri-lo." });
-  return { ...plugin, entrypointUrl: getEntrypointUrl(plugin.manifest) };
+  return { ...plugin, entrypointUrl: getEntrypointUrl(plugin.manifest), permissions: getManifestPermissions(plugin.manifest) };
 }
 
 export async function installPlugin(userId: number, pluginId: string) {
@@ -71,10 +77,10 @@ export async function uninstallPlugin(userId: number, pluginId: string) {
   return { success: true as const };
 }
 
-export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; entrypointUrl?: string | null; category: string; visibility: "public" | "private" }) {
+export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; entrypointUrl?: string | null; permissions?: string[]; category: string; visibility: "public" | "private" }) {
   const db = await database();
-  const { entrypointUrl, ...pluginInput } = input;
-  const manifest = entrypointUrl ? { entrypointUrl } : null;
+  const { entrypointUrl, permissions = [], ...pluginInput } = input;
+  const manifest = entrypointUrl || permissions.length ? { ...(entrypointUrl ? { entrypointUrl } : {}), permissions } : null;
   const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...pluginInput, authorId, iconUrl: null, manifest, status: input.visibility === "private" ? "approved" : "pending" }).returning();
   return plugin;
 }
