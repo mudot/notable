@@ -10,6 +10,7 @@ import "@/styles/plugins.css";
 import TaskDialog, { type TaskDraft } from "@/components/TaskDialog";
 import PluginStorePage from "@/components/PluginStorePage";
 import PluginPlaceholderPage from "@/components/PluginPlaceholderPage";
+import PluginRenderer from "@/components/PluginRenderer";
 import AdminPluginsPage from "@/components/AdminPluginsPage";
 import DeveloperPortalPage from "@/components/DeveloperPortalPage";
 import { PersonalTaskBoard, TaskViewToggle, taskBelongsToColumn } from "@/components/TaskBoard";
@@ -477,7 +478,7 @@ export default function Home() {
         {!isGroupsRoute && view === "admin" && currentUserQuery.data?.role === "admin" && <AdminPluginsPage />}
         {!isGroupsRoute && view === "admin" && currentUserQuery.data && currentUserQuery.data.role !== "admin" && <div className="marketplace-empty" role="alert">Você não tem permissão para acessar esta área.</div>}
         {!isGroupsRoute && (view === "finance" || view === "spreadsheet") && <PluginPlaceholderPage pluginId={view} pluginName={view === "finance" ? "Finanças" : "Planilhas"} onBack={() => navTo("tasks")} />}
-        {!isGroupsRoute && view === "app" && dynamicPluginId && <PluginPlaceholderPage pluginId={dynamicPluginId} pluginName={pluginQuery.data?.find(plugin => plugin.id === dynamicPluginId)?.name} onBack={() => navTo("plugins")} />}
+        {!isGroupsRoute && view === "app" && dynamicPluginId && <PluginRenderer pluginId={dynamicPluginId} onBack={() => navTo("plugins")} />}
         {!isGroupsRoute && view === "scanner" && <Suspense fallback={<div className="loading-screen">Abrindo Scanner…</div>}><ScannerPage /></Suspense>}
         {!isGroupsRoute && view === "today" && <>
           <section className="summary-strip"><div className="summary-main"><div className="summary-icon purple-icon"><Sun size={17}/></div><div><span>RESUMO DO DIA</span><strong>{todayTasks.length === 0 ? "Tudo em dia" : `${todayTasks.length} ${todayTasks.length === 1 ? "tarefa" : "tarefas"} para hoje`}</strong><small>{doneToday > 0 ? `${doneToday} concluída${doneToday > 1 ? "s" : ""} hoje — muito bem.` : "Organize uma coisa por vez, sem pressa."}</small></div></div><div className="summary-divider"/><div className="summary-metric"><span className="metric-number">{overdueTasks.length.toString().padStart(2, "0")}</span><span className="metric-label">Atrasadas</span></div><div className="summary-divider metric-divider"/><div className="summary-metric"><span className="metric-number">{highPriorityTasks.length.toString().padStart(2, "0")}</span><span className="metric-label">Alta prioridade</span></div><div className="summary-flower">✳</div></section>

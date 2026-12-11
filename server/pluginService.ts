@@ -23,6 +23,20 @@ export async function listPlugins(userId: number) {
   });
 }
 
+export async function getPlugin(userId: number, pluginId: string) {
+  const db = await database();
+  const canView = or(
+    and(eq(plugins.visibility, "public"), eq(plugins.status, "approved")),
+    and(eq(plugins.visibility, "private"), eq(plugins.authorId, userId)),
+  );
+  const [plugin] = await db.select().from(plugins).where(and(eq(plugins.id, pluginId), canView)).limit(1);
+  if (!plugin) throw new TRPCError({ code: "NOT_FOUND", message: "Plugin não encontrado." });
+  const [installation] = await db.select({ isEnabled: userPlugins.isEnabled }).from(userPlugins)
+    .where(and(eq(userPlugins.userId, userId), eq(userPlugins.pluginId, pluginId))).limit(1);
+  if (!installation?.isEnabled) throw new TRPCError({ code: "NOT_FOUND", message: "Instale o plugin para abri-lo." });
+  return plugin;
+}
+
 export async function installPlugin(userId: number, pluginId: string) {
   const db = await database();
   const canInstall = or(
@@ -41,9 +55,10 @@ export async function uninstallPlugin(userId: number, pluginId: string) {
   return { success: true as const };
 }
 
-export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; category: string; visibility: "public" | "private" }) {
+export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; entrypointUrl: string; category: string; visibility: "public" | "private" }) {
   const db = await database();
-  const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...input, authorId, iconUrl: null, status: input.visibility === "private" ? "approved" : "pending" }).returning();
+  const { entrypointUrl, ...pluginInput } = input;
+  const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...pluginInput, authorId, iconUrl: null, manifest: { entrypoint_url: entrypointUrl }, status: input.visibility === "private" ? "approved" : "pending" }).returning();
   return plugin;
 }
 

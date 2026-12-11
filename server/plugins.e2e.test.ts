@@ -50,15 +50,24 @@ describe("Marketplace de Plugins (PGlite + tRPC)", () => {
   it("submete para revisão, bloqueia moderação de usuário comum e permite aprovar/rejeitar apenas como admin", async () => {
     const author = await addPerson("author");
     const admin = await addPerson("admin");
-    const submission = await callerFor(author).plugin.submit({ name: "Plugin teste", description: "Um plugin útil para automação de rotinas de trabalho.", repoUrl: "https://github.com/example/plugin", category: "Produtividade" });
+    const entrypointUrl = "https://plugins.example.test/app";
+    const submissionInput = { name: "Plugin teste", description: "Um plugin útil para automação de rotinas de trabalho.", repoUrl: "https://github.com/example/plugin", category: "Produtividade" };
+    await expect(callerFor(author).plugin.submit({ ...submissionInput, entrypointUrl: "http://plugins.example.test/app" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(callerFor(author).plugin.submit({ ...submissionInput, entrypointUrl: "https://user:secret@plugins.example.test/app" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const submission = await callerFor(author).plugin.submit({ ...submissionInput, entrypointUrl });
     expect(submission.status).toBe("pending");
     expect(await callerFor(author).plugin.list()).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id })]));
+    await expect(callerFor(author).plugin.get({ pluginId: submission.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(callerFor(author).plugin.admin.pending()).rejects.toMatchObject({ code: "FORBIDDEN" });
     const pending = await callerFor(admin, "admin").plugin.admin.pending();
     expect(pending).toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id })]));
     await callerFor(admin, "admin").plugin.admin.approve({ pluginId: submission.id });
-    expect(await callerFor(author).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id, status: "approved" })]));
-    const second = await callerFor(author).plugin.submit({ name: "Outro plugin", description: "Uma segunda proposta de plugin para validar a rejeição de submissões.", repoUrl: "https://github.com/example/other", category: "Dados" });
+    expect(await callerFor(author).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id, status: "approved", manifest: { entrypoint_url: entrypointUrl } })]));
+    await expect(callerFor(author).plugin.get({ pluginId: submission.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await callerFor(author).plugin.install({ pluginId: submission.id });
+    expect(await callerFor(author).plugin.get({ pluginId: submission.id })).toMatchObject({ id: submission.id, manifest: { entrypoint_url: entrypointUrl } });
+    await expect(callerFor(admin, "admin").plugin.get({ pluginId: submission.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const second = await callerFor(author).plugin.submit({ name: "Outro plugin", description: "Uma segunda proposta de plugin para validar a rejeição de submissões.", repoUrl: "https://github.com/example/other", entrypointUrl: "https://plugins.example.test/other", category: "Dados" });
     await callerFor(admin, "admin").plugin.admin.reject({ pluginId: second.id });
     expect(await db.select({ status: plugins.status }).from(plugins).where(eq(plugins.id, second.id)).limit(1)).toEqual([{ status: "rejected" }]);
   });
