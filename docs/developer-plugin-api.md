@@ -53,3 +53,6 @@ O SDK expõe `NotableTasks.getTasks()`, `NotableTasks.createTask(task)` e `Notab
 Declare no manifesto somente as permissões necessárias: `read:tasks` autoriza listar tarefas e `write:tasks` autoriza criar tarefas. Sem o escopo correspondente, o app responde com erro de permissão. `getUser()` não exige escopo de tarefas. Por compatibilidade, também são reconhecidos os nomes legados `tasks:read` e `tasks:write`.
 
 A bridge usa `postMessage` com IDs de requisição/resposta. O app valida a origem HTTPS cadastrada e a janela do iframe, aplica as permissões do manifesto e retorna a resposta apenas à origem do plugin. Nenhum token de sessão é exposto ao plugin.
+
+
+Cada iframe recebe o parâmetro `pluginToken` na URL. O SDK oficial lê esse token e o inclui em todas as solicitações e validações das respostas; plugins que implementem a bridge diretamente devem preservar e devolver exatamente o token recebido. A origem é validada contra a origem cadastrada do entrypoint; para ambientes de sandbox, somente `https://cdpn.io`, `https://codepen.io` e `https://cdpn.dev` também são aceitos.

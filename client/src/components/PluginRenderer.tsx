@@ -9,6 +9,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import PluginPlaceholderPage from "@/components/PluginPlaceholderPage";
 
 type PluginDetail = inferRouterOutputs<AppRouter>["plugin"]["get"];
+const SANDBOX_ORIGINS = new Set(["https://cdpn.io", "https://codepen.io", "https://cdpn.dev"]);
 
 export default function PluginRenderer({ pluginId, onBack }: { pluginId: string; onBack: () => void }) {
   const { theme } = useTheme();
@@ -18,7 +19,15 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
   const pluginQuery = trpc.plugin.get.useQuery({ pluginId }, { retry: false });
   const plugin = pluginQuery.data as PluginDetail | undefined;
   const entrypoint = typeof plugin?.entrypointUrl === "string" ? plugin.entrypointUrl : null;
-  const iframeUrl = entrypoint ? themedPluginEntrypoint(entrypoint, theme) : null;
+  const pluginToken = useMemo(() => crypto.randomUUID(), [pluginId]);
+  const iframeUrl = useMemo(() => {
+    if (!entrypoint) return null;
+    const themedUrl = themedPluginEntrypoint(entrypoint, theme);
+    if (!themedUrl) return null;
+    const url = new URL(themedUrl);
+    url.searchParams.set("pluginToken", pluginToken);
+    return url.toString();
+  }, [entrypoint, theme, pluginToken]);
   const pluginOrigin = useMemo(() => { try { return entrypoint ? new URL(entrypoint).origin : null; } catch { return null; } }, [entrypoint]);
   const permissions = useMemo(() => {
     const manifest = plugin?.manifest && typeof plugin.manifest === "object" ? plugin.manifest as Record<string, unknown> : {};
@@ -27,12 +36,16 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
 
   useEffect(() => {
     const frame = document.querySelector<HTMLIFrameElement>(".plugin-renderer-frame");
+    const isAllowedOrigin = (origin: string) => origin === pluginOrigin || SANDBOX_ORIGINS.has(origin);
     const hasPermission = (scope: "read:tasks" | "write:tasks") => permissions.has(scope) || permissions.has(scope === "read:tasks" ? "tasks:read" : "tasks:write");
     const onMessage = async (event: MessageEvent) => {
-      if (!pluginOrigin || event.origin !== pluginOrigin || !frame?.contentWindow || event.source !== frame.contentWindow) return;
+      if (!pluginOrigin || !frame?.contentWindow || event.source !== frame.contentWindow) return;
+      if (!isAllowedOrigin(event.origin)) { console.warn("[PluginRenderer] Ignored message from untrusted origin."); return; }
       const request = event.data;
       if (!request || typeof request !== "object" || request.channel !== "notable-tasks-sdk" || request.type !== "REQUEST" || typeof request.id !== "string") return;
-      const respond = (result: unknown, error?: string) => frame.contentWindow?.postMessage({ channel: "notable-tasks-sdk", type: "RESPONSE", id: request.id, result, error }, pluginOrigin);
+      if (request.pluginToken !== pluginToken) { console.warn("[PluginRenderer] Ignored message with invalid plugin token."); return; }
+      const sender = event.source as Window;
+      const respond = (result: unknown, error?: string) => sender.postMessage({ channel: "notable-tasks-sdk", type: "RESPONSE", id: request.id, result, error, pluginToken }, event.origin);
       try {
         switch (request.action) {
           case "GET_TASKS":
@@ -53,7 +66,7 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [pluginOrigin, permissions, user, utils.task.list, createTask]);
+  }, [pluginOrigin, pluginToken, permissions, user, utils.task.list, createTask]);
 
   if (pluginQuery.isLoading) return <section className="plugin-renderer-state" role="status"><LoaderCircle size={19} className="plugin-spinner"/>Carregando plugin…</section>;
   if (pluginQuery.isError || !plugin) return <section className="plugin-renderer-state" role="alert"><h2>Não foi possível abrir este plugin</h2><p>{pluginQuery.error?.message ?? "O plugin não está disponível para esta conta."}</p><div><button type="button" className="button-secondary" onClick={onBack}><ArrowLeft size={15}/>Voltar à loja</button><button type="button" className="button-quiet" onClick={() => void pluginQuery.refetch()}>Tentar novamente</button></div></section>;

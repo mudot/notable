@@ -4,9 +4,10 @@
   var pending = new Map();
   var sequence = 0;
   var CHANNEL = "notable-tasks-sdk";
+  var pluginToken = new URL(global.location.href).searchParams.get("pluginToken");
 
   global.addEventListener("message", function (event) {
-    if (event.source !== global.parent || !event.data || event.data.channel !== CHANNEL || event.data.type !== "RESPONSE" || typeof event.data.id !== "string") return;
+    if (event.source !== global.parent || !event.data || event.data.channel !== CHANNEL || event.data.type !== "RESPONSE" || typeof event.data.id !== "string" || !pluginToken || event.data.pluginToken !== pluginToken) return;
     var request = pending.get(event.data.id);
     if (!request) return;
     global.clearTimeout(request.timer);
@@ -17,11 +18,12 @@
 
   function request(action, payload) {
     if (!global.parent || global.parent === global) return Promise.reject(new Error("NotableTasks só funciona dentro do iframe do Notable Tasks."));
+    if (!pluginToken) return Promise.reject(new Error("Token do plugin ausente na URL do iframe."));
     var id = String(Date.now()) + "-" + (++sequence) + "-" + Math.random().toString(36).slice(2);
     return new Promise(function (resolve, reject) {
       var timer = global.setTimeout(function () { pending.delete(id); reject(new Error("O Notable Tasks não respondeu à solicitação.")); }, 30000);
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
-      global.parent.postMessage({ channel: CHANNEL, type: "REQUEST", id: id, action: action, payload: payload }, "*");
+      global.parent.postMessage({ channel: CHANNEL, type: "REQUEST", id: id, action: action, payload: payload, pluginToken: pluginToken }, "*");
     });
   }
 
