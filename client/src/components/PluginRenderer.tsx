@@ -12,8 +12,7 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
   const { theme } = useTheme();
   const pluginQuery = trpc.plugin.get.useQuery({ pluginId }, { retry: false });
   const plugin = pluginQuery.data as PluginDetail | undefined;
-  const manifest = plugin?.manifest && typeof plugin.manifest === "object" ? plugin.manifest : null;
-  const entrypoint = typeof manifest?.entrypoint_url === "string" ? manifest.entrypoint_url : null;
+  const entrypoint = typeof plugin?.entrypointUrl === "string" ? plugin.entrypointUrl : null;
   const iframeUrl = entrypoint ? themedPluginEntrypoint(entrypoint, theme) : null;
 
   if (pluginQuery.isLoading) return <section className="plugin-renderer-state" role="status"><LoaderCircle size={19} className="plugin-spinner"/>Carregando plugin…</section>;

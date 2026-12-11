@@ -66,10 +66,10 @@ describe("Marketplace de Plugins (PGlite + tRPC)", () => {
     const pending = await callerFor(admin, "admin").plugin.admin.pending();
     expect(pending).toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id })]));
     await callerFor(admin, "admin").plugin.admin.approve({ pluginId: submission.id });
-    expect(await callerFor(author).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id, status: "approved", manifest: { entrypoint_url: entrypointUrl } })]));
+    expect(await callerFor(author).plugin.list()).toEqual(expect.arrayContaining([expect.objectContaining({ id: submission.id, status: "approved", manifest: { entrypointUrl } })]));
     await expect(callerFor(author).plugin.get({ pluginId: submission.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await callerFor(author).plugin.install({ pluginId: submission.id });
-    expect(await callerFor(author).plugin.get({ pluginId: submission.id })).toMatchObject({ id: submission.id, manifest: { entrypoint_url: entrypointUrl } });
+    expect(await callerFor(author).plugin.get({ pluginId: submission.id })).toMatchObject({ id: submission.id, manifest: { entrypointUrl }, entrypointUrl });
     await expect(callerFor(admin, "admin").plugin.get({ pluginId: submission.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
     const second = await callerFor(author).plugin.submit({ name: "Outro plugin", description: "Uma segunda proposta de plugin para validar a rejeição de submissões.", repoUrl: "https://github.com/example/other", entrypointUrl: "https://plugins.example.test/other", category: "Dados" });
     await callerFor(admin, "admin").plugin.admin.reject({ pluginId: second.id });

@@ -23,6 +23,13 @@ export async function listPlugins(userId: number) {
   });
 }
 
+function getEntrypointUrl(manifest: unknown): string | null {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return null;
+  const values = manifest as Record<string, unknown>;
+  const candidate = values.entrypointUrl ?? values.entrypoint_url;
+  return typeof candidate === "string" && candidate.startsWith("https://") ? candidate : null;
+}
+
 export async function getPlugin(userId: number, pluginId: string) {
   const db = await database();
   const canView = or(
@@ -34,7 +41,7 @@ export async function getPlugin(userId: number, pluginId: string) {
   const [installation] = await db.select({ isEnabled: userPlugins.isEnabled }).from(userPlugins)
     .where(and(eq(userPlugins.userId, userId), eq(userPlugins.pluginId, pluginId))).limit(1);
   if (!installation?.isEnabled) throw new TRPCError({ code: "NOT_FOUND", message: "Instale o plugin para abri-lo." });
-  return plugin;
+  return { ...plugin, entrypointUrl: getEntrypointUrl(plugin.manifest) };
 }
 
 export async function installPlugin(userId: number, pluginId: string) {
@@ -58,7 +65,7 @@ export async function uninstallPlugin(userId: number, pluginId: string) {
 export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; entrypointUrl?: string | null; category: string; visibility: "public" | "private" }) {
   const db = await database();
   const { entrypointUrl, ...pluginInput } = input;
-  const manifest = entrypointUrl ? { entrypoint_url: entrypointUrl } : null;
+  const manifest = entrypointUrl ? { entrypointUrl } : null;
   const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...pluginInput, authorId, iconUrl: null, manifest, status: input.visibility === "private" ? "approved" : "pending" }).returning();
   return plugin;
 }
