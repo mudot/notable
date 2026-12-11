@@ -52,6 +52,10 @@ describe("Marketplace de Plugins (PGlite + tRPC)", () => {
     const admin = await addPerson("admin");
     const entrypointUrl = "https://plugins.example.test/app";
     const submissionInput = { name: "Plugin teste", description: "Um plugin útil para automação de rotinas de trabalho.", repoUrl: "https://github.com/example/plugin", category: "Produtividade" };
+    const internalSubmission = await callerFor(author).plugin.submit(submissionInput);
+    expect(internalSubmission.manifest).toBeNull();
+    const emptyEntrypointSubmission = await callerFor(author).plugin.submit({ ...submissionInput, entrypointUrl: "" });
+    expect(emptyEntrypointSubmission.manifest).toBeNull();
     await expect(callerFor(author).plugin.submit({ ...submissionInput, entrypointUrl: "http://plugins.example.test/app" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(callerFor(author).plugin.submit({ ...submissionInput, entrypointUrl: "https://user:secret@plugins.example.test/app" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const submission = await callerFor(author).plugin.submit({ ...submissionInput, entrypointUrl });

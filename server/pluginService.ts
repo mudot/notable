@@ -55,10 +55,11 @@ export async function uninstallPlugin(userId: number, pluginId: string) {
   return { success: true as const };
 }
 
-export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; entrypointUrl: string; category: string; visibility: "public" | "private" }) {
+export async function submitPlugin(authorId: number, input: { name: string; description: string; repoUrl: string; entrypointUrl?: string | null; category: string; visibility: "public" | "private" }) {
   const db = await database();
   const { entrypointUrl, ...pluginInput } = input;
-  const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...pluginInput, authorId, iconUrl: null, manifest: { entrypoint_url: entrypointUrl }, status: input.visibility === "private" ? "approved" : "pending" }).returning();
+  const manifest = entrypointUrl ? { entrypoint_url: entrypointUrl } : null;
+  const [plugin] = await db.insert(plugins).values({ id: `submitted-${randomUUID()}`, ...pluginInput, authorId, iconUrl: null, manifest, status: input.visibility === "private" ? "approved" : "pending" }).returning();
   return plugin;
 }
 
