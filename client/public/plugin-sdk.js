@@ -21,10 +21,11 @@
     if (!pluginToken) return Promise.reject(new Error("Token do plugin ausente na URL do iframe."));
     var id = String(Date.now()) + "-" + (++sequence) + "-" + Math.random().toString(36).slice(2);
     return new Promise(function (resolve, reject) {
+      var timeout = action === "PROCESS_OCIOSITY_REPORT" ? 180000 : 30000;
       var timer = global.setTimeout(function () {
         pending.delete(id);
         reject(new Error("Tempo esgotado. Verifique se o seu plugin está hospedado em um domínio que permite iframes (como Vercel, Netlify ou JSFiddle). O CodePen pode bloquear a comunicação por usar iframes aninhados."));
-      }, 3000);
+      }, timeout);
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
       try {
         global.parent.postMessage({ channel: CHANNEL, type: "REQUEST", id: id, action: action, payload: payload, pluginToken: pluginToken }, "*");
@@ -39,6 +40,22 @@
   global.NotableTasks = Object.freeze({
     getTasks: function () { return request("GET_TASKS"); },
     createTask: function (task) { return request("CREATE_TASK", task); },
-    getUser: function () { return request("GET_USER"); }
+    getUser: function () { return request("GET_USER"); },
+    getOciosityReports: function () { return request("GET_OCIOSITY_REPORTS"); },
+    downloadOciosityReport: function (reportId) { return request("DOWNLOAD_OCIOSITY_REPORT", { reportId: reportId }); },
+    processOciosityReport: function (file, options) {
+      if (!(file instanceof File)) return Promise.reject(new Error("Selecione um ficheiro XLSX."));
+      if (file.size > 20 * 1024 * 1024) return Promise.reject(new Error("O ficheiro pode ter no máximo 20 MB."));
+      options = options || {};
+      return file.arrayBuffer().then(function (buffer) {
+        return request("PROCESS_OCIOSITY_REPORT", {
+          buffer: buffer,
+          fileName: file.name,
+          type: options.type,
+          periodStart: options.periodStart,
+          periodEnd: options.periodEnd
+        });
+      });
+    }
   });
 })(window);

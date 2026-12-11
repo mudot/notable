@@ -176,6 +176,13 @@
       "when": 1797012612863,
       "tag": "0024_finance_transaction_paid_status",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797020165106,
+      "tag": "0025_ociosity_reports",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,8 @@ import { useTheme } from "@/contexts/ThemeContext";
 import { useAuth } from "@/_core/hooks/useAuth";
 import PluginPlaceholderPage from "@/components/PluginPlaceholderPage";
 import FinancePage from "@/pages/FinancePage";
+import { supabase } from "@/lib/supabase";
+import { fetchWithSupabaseAuthRetry } from "@/lib/supabaseUploadAuth";
 
 const SpreadsheetPage = lazy(() => import("@/pages/SpreadsheetPage"));
 
@@ -63,13 +65,40 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
             if (!permissions.has("read:profile")) throw new Error("Permissão negada: read:profile");
             respond(user ? { id: user.id, name: user.name } : null);
             break;
+          case "PROCESS_OCIOSITY_REPORT": {
+            if (plugin?.id !== "ociosity") throw new Error("Esta operação só está disponível para o plugin Ociosidade.");
+            const payload = request.payload;
+            if (!payload || typeof payload !== "object" || !(payload.buffer instanceof ArrayBuffer) || payload.buffer.byteLength < 1 || payload.buffer.byteLength > 20 * 1024 * 1024) throw new Error("Ficheiro inválido ou superior a 20 MB.");
+            if (payload.type !== "daily" && payload.type !== "compiled") throw new Error("Tipo de relatório inválido.");
+            const form = new FormData();
+            form.append("file", new Blob([payload.buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), typeof payload.fileName === "string" ? payload.fileName : "report.xlsx");
+            form.append("type", payload.type);
+            form.append("periodStart", String(payload.periodStart ?? ""));
+            form.append("periodEnd", String(payload.periodEnd ?? ""));
+            const response = await fetchWithSupabaseAuthRetry(supabase, "/api/ociosity/process", { method: "POST", body: form });
+            const result = await response.json() as { error?: string };
+            if (!response.ok) throw new Error(result.error || "Falha ao processar o relatório.");
+            respond(result);
+            break;
+          }
+          case "GET_OCIOSITY_REPORTS":
+            if (plugin?.id !== "ociosity") throw new Error("Esta operação só está disponível para o plugin Ociosidade.");
+            respond(await utils.ociosity.history.fetch());
+            break;
+          case "DOWNLOAD_OCIOSITY_REPORT": {
+            if (plugin?.id !== "ociosity") throw new Error("Esta operação só está disponível para o plugin Ociosidade.");
+            const reportId = request.payload && typeof request.payload === "object" ? request.payload.reportId : null;
+            if (typeof reportId !== "string") throw new Error("Relatório inválido.");
+            respond(await utils.ociosity.download.fetch({ reportId }));
+            break;
+          }
           default: throw new Error("Ação de plugin desconhecida.");
         }
       } catch (error) { respond(null, error instanceof Error ? error.message : "Falha ao processar a solicitação do plugin."); }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [pluginOrigin, pluginToken, permissions, user, utils.task.list, createTask]);
+  }, [pluginOrigin, pluginToken, permissions, user, utils.task.list, createTask, plugin]);
 
   if (pluginId === "finance") return <FinancePage />;
   if (isNativeSpreadsheet) return <Suspense fallback={<section className="plugin-renderer-state" role="status"><LoaderCircle size={19} className="plugin-spinner"/>A carregar Planilhas…</section>}><SpreadsheetPage onExit={onBack}/></Suspense>;

@@ -47,7 +47,8 @@ export async function getPlugin(userId: number, pluginId: string) {
   const [installation] = await db.select({ isEnabled: userPlugins.isEnabled }).from(userPlugins)
     .where(and(eq(userPlugins.userId, userId), eq(userPlugins.pluginId, pluginId))).limit(1);
   if (!installation?.isEnabled) throw new TRPCError({ code: "NOT_FOUND", message: "Instale o plugin para abri-lo." });
-  return { ...plugin, entrypointUrl: getEntrypointUrl(plugin.manifest), permissions: getManifestPermissions(plugin.manifest) };
+  const configuredOciosityEntrypoint = plugin.id === "ociosity" ? process.env.OCIOSITY_PLUGIN_URL?.trim() : undefined;
+  return { ...plugin, entrypointUrl: configuredOciosityEntrypoint?.startsWith("https://") ? configuredOciosityEntrypoint : getEntrypointUrl(plugin.manifest), permissions: getManifestPermissions(plugin.manifest) };
 }
 
 export async function installPlugin(userId: number, pluginId: string) {

@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { appRouter } from "./routers";
 import { createPgliteTestDb } from "./testDb";
 import { closeDbForTests } from "./db";
-import { plugins, userPlugins, users } from "../drizzle/schema";
+import { ociosityReports, plugins, userPlugins, users } from "../drizzle/schema";
 import type { TrpcContext } from "./_core/context";
 
 type Person = { id: number; openId: string; email: string; name: string };
@@ -22,11 +23,12 @@ describe("Marketplace de Plugins (PGlite + tRPC)", () => {
   beforeAll(async () => { db = await createPgliteTestDb(); }, 60_000);
   afterAll(async () => { await closeDbForTests().catch(() => undefined); }, 30_000);
 
-  it("migra Finanças e Planilhas como plugins aprovados e lista somente aprovados", async () => {
+  it("migra Finanças, Ociosidade e Planilhas como plugins aprovados e lista somente aprovados", async () => {
     const owner = await addPerson("catalog-owner");
     const catalog = await callerFor(owner).plugin.list();
     expect(catalog.map(({ id, name, status }) => ({ id, name, status }))).toEqual([
       { id: "finance", name: "Finanças", status: "approved" },
+      { id: "ociosity", name: "Ociosidade", status: "approved" },
       { id: "spreadsheet", name: "Planilhas", status: "approved" },
     ]);
     expect(catalog.every(plugin => !plugin.isInstalled && !plugin.isEnabled)).toBe(true);
@@ -57,6 +59,16 @@ describe("Marketplace de Plugins (PGlite + tRPC)", () => {
     await callerFor(admin, "admin").plugin.delete({ pluginId: plugin.id });
     expect(await db.select().from(plugins).where(eq(plugins.id, plugin.id)).limit(1)).toHaveLength(0);
     expect(await db.select().from(userPlugins).where(eq(userPlugins.pluginId, plugin.id)).limit(5)).toHaveLength(0);
+  });
+
+  it("isola o histórico e os downloads Ociosidade por utilizador", async () => {
+    const owner = await addPerson("ociosity-owner");
+    const other = await addPerson("ociosity-other");
+    const id = randomUUID();
+    await db.insert(ociosityReports).values({ id, userId: owner.id, filename: "Relatório de Ociosidade - 19.11.2026.xlsx", type: "daily", rawFileUrl: `${owner.id}/ociosity/${id}/original.xlsx`, processedFileUrl: `${owner.id}/ociosity/${id}/processed.xlsx`, periodStart: "2026-11-19", periodEnd: "2026-11-19" });
+    expect(await callerFor(owner).ociosity.history()).toHaveLength(1);
+    expect(await callerFor(other).ociosity.history()).toHaveLength(0);
+    await expect(callerFor(other).ociosity.download({ reportId: id })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("submete para revisão, bloqueia moderação de usuário comum e permite aprovar/rejeitar apenas como admin", async () => {

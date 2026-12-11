@@ -12,6 +12,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { registerScannerUploadRoute } from "../scanUploadRoute";
+import { registerOciosityUploadRoute } from "../ociosityUploadRoute";
 import { attachJsmBrowserFrameSink, consumeJsmBrowserStreamTicket, detachJsmBrowserFrameSink, dispatchJsmBrowserInput, isJsmBrowserSessionActive, releaseJsmBrowserStream } from "../teamJiraBrowserService";
 import { registerDeveloperApiRoutes } from "../developerApi";
 
@@ -82,6 +83,7 @@ async function startServer() {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });
   registerScannerUploadRoute(app);
+  registerOciosityUploadRoute(app);
   registerGoogleCalendarOAuthRoutes(app);
   registerTeamJiraOAuthRoute(app);
   registerGoogleCalendarWebhookRoute(app);

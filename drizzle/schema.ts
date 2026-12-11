@@ -31,6 +31,7 @@ export const teamNotificationTypeEnum = pgEnum("team_notification_type", ["task_
 export const pluginReviewStatusEnum = pgEnum("plugin_review_status", ["pending", "approved", "rejected"]);
 export const pluginVisibilityEnum = pgEnum("plugin_visibility", ["public", "private"]);
 export const financeTransactionTypeEnum = pgEnum("finance_transaction_type", ["income", "expense"]);
+export const ociosityReportTypeEnum = pgEnum("ociosity_report_type", ["daily", "compiled"]);
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -373,6 +374,18 @@ export const spreadsheets = pgTable("spreadsheets", {
   updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
 }, table => ({ ownerUpdatedIdx: index("spreadsheets_user_updated_idx").on(table.userId, table.updatedAt) }));
 
+export const ociosityReports = pgTable("ociosity_reports", {
+  id: uuid("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  filename: varchar("filename", { length: 255 }).notNull(),
+  type: ociosityReportTypeEnum("type").notNull(),
+  rawFileUrl: text("rawFileUrl").notNull(),
+  processedFileUrl: text("processedFileUrl").notNull(),
+  periodStart: date("periodStart").notNull(),
+  periodEnd: date("periodEnd").notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, table => ({ ownerCreatedIdx: index("ociosity_reports_user_created_idx").on(table.userId, table.createdAt) }));
+
 export const developerApiKeys = pgTable("developer_api_keys", {
   id: serial("id").primaryKey(),
   userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -460,7 +473,7 @@ export const scans = pgTable("scans", {
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerCreatedIdx: index("scans_user_created_idx").on(table.userId, table.createdAt) }));
 
-export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates), calendarConnections: many(googleCalendarConnections), calendarEvents: many(taskCalendarEvents), attachments: many(taskAttachments), financeTransactions: many(financeTransactions), spreadsheets: many(spreadsheets), ownedTeams: many(teams), teamMemberships: many(teamMembers), assignedTeamTasks: many(teamTasks, { relationName: "teamTaskAssignee" }), createdTeamTasks: many(teamTasks, { relationName: "teamTaskCreator" }), notifications: many(notifications), activityEntries: many(teamActivityLog), uploadedTeamAttachments: many(teamAttachments), teamTimeSessions: many(teamTimeSessions) }));
+export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates), calendarConnections: many(googleCalendarConnections), calendarEvents: many(taskCalendarEvents), attachments: many(taskAttachments), financeTransactions: many(financeTransactions), spreadsheets: many(spreadsheets), ociosityReports: many(ociosityReports), ownedTeams: many(teams), teamMemberships: many(teamMembers), assignedTeamTasks: many(teamTasks, { relationName: "teamTaskAssignee" }), createdTeamTasks: many(teamTasks, { relationName: "teamTaskCreator" }), notifications: many(notifications), activityEntries: many(teamActivityLog), uploadedTeamAttachments: many(teamAttachments), teamTimeSessions: many(teamTimeSessions) }));
 export const teamsRelations = relations(teams, ({ one, many }) => ({ owner: one(users, { fields: [teams.ownerId], references: [users.id] }), members: many(teamMembers), extensions: many(teamExtensions), timeSessions: many(teamTimeSessions) }));
 export const teamMembersRelations = relations(teamMembers, ({ one }) => ({ team: one(teams, { fields: [teamMembers.teamId], references: [teams.id] }), user: one(users, { fields: [teamMembers.userId], references: [users.id] }) }));
 export const teamTasksRelations = relations(teamTasks, ({ one, many }) => ({ team: one(teams, { fields: [teamTasks.teamId], references: [teams.id] }), assignee: one(users, { fields: [teamTasks.assigneeId], references: [users.id], relationName: "teamTaskAssignee" }), creator: one(users, { fields: [teamTasks.createdById], references: [users.id], relationName: "teamTaskCreator" }), subtasks: many(teamSubtasks), attachments: many(teamAttachments), timeSessions: many(teamTimeSessions) }));

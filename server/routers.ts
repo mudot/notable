@@ -14,6 +14,7 @@ import { ENV } from "./_core/env";
 import { attachmentService, attachmentsConfigured } from "./taskAttachments";
 import { normalizeRecurrenceRule, nextInstanceRule, nextRecurrenceDate, type TaskRecurrenceRule } from "../shared/taskRecurrence";
 import { scanService } from "./scanService";
+import { ociosityService } from "./ociosityService";
 import { createTeam, inviteTeamMember, listTeamMembers, listTeams, removeTeamMember } from "./teamService";
 import { createTeamTask, deleteTeamTask, listTeamTasks, sharePersonalTask, updateTeamTask } from "./teamTaskService";
 import { addTeamTaskComment, createTeamPoll, listTeamFeed, listTeamPolls, listTeamTaskComments, postTeamMessage, voteInTeamPoll } from "./teamCommunicationService";
@@ -158,6 +159,10 @@ export const appRouter = router({
       approve: adminProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ input }) => reviewPlugin(input.pluginId, "approved")),
       reject: adminProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ input }) => reviewPlugin(input.pluginId, "rejected")),
     }),
+  }),
+  ociosity: router({
+    history: protectedProcedure.query(({ ctx }) => ociosityService.listReports(ctx.user.id)),
+    download: protectedProcedure.input(z.object({ reportId: z.string().uuid() })).query(({ ctx, input }) => ociosityService.createDownloadUrl(ctx.user.id, input.reportId)),
   }),
   finance: router({
 		createTransaction: protectedProcedure.input(financeTransactionFields).mutation(async ({ ctx, input }) => {
