@@ -21,9 +21,18 @@
     if (!pluginToken) return Promise.reject(new Error("Token do plugin ausente na URL do iframe."));
     var id = String(Date.now()) + "-" + (++sequence) + "-" + Math.random().toString(36).slice(2);
     return new Promise(function (resolve, reject) {
-      var timer = global.setTimeout(function () { pending.delete(id); reject(new Error("O Notable Tasks não respondeu à solicitação.")); }, 30000);
+      var timer = global.setTimeout(function () {
+        pending.delete(id);
+        reject(new Error("Tempo esgotado. Verifique se o seu plugin está hospedado em um domínio que permite iframes (como Vercel, Netlify ou JSFiddle). O CodePen pode bloquear a comunicação por usar iframes aninhados."));
+      }, 3000);
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
-      global.parent.postMessage({ channel: CHANNEL, type: "REQUEST", id: id, action: action, payload: payload, pluginToken: pluginToken }, "*");
+      try {
+        global.parent.postMessage({ channel: CHANNEL, type: "REQUEST", id: id, action: action, payload: payload, pluginToken: pluginToken }, "*");
+      } catch (error) {
+        global.clearTimeout(timer);
+        pending.delete(id);
+        reject(error instanceof Error ? error : new Error("Não foi possível enviar a solicitação ao Notable Tasks."));
+      }
     });
   }
 

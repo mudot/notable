@@ -56,3 +56,7 @@ A bridge usa `postMessage` com IDs de requisição/resposta. O app valida a orig
 
 
 Cada iframe recebe o parâmetro `pluginToken` na URL. O SDK oficial lê esse token e o inclui em todas as solicitações e validações das respostas; plugins que implementem a bridge diretamente devem preservar e devolver exatamente o token recebido. A origem é validada contra a origem cadastrada do entrypoint; para ambientes de sandbox, somente `https://cdpn.io`, `https://codepen.io` e `https://cdpn.dev` também são aceitos.
+
+## Ambientes de Teste Recomendados
+
+O CodePen pode não funcionar com a comunicação do SDK: o preview pode usar um iframe wrapper aninhado, fazendo com que `window.parent` aponte para o wrapper do CodePen em vez do Notable Tasks. Para testar, prefira JSFiddle no modo `/show/`, Vercel ou GitHub Pages, que carregam o plugin diretamente no iframe esperado. O SDK encerra a solicitação após 3 segundos e informa essa possibilidade na mensagem de timeout.
