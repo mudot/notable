@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BubbleMenu, EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
+import { createPortal } from "react-dom";
 import type { NodeViewProps } from "@tiptap/react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { JSONContent } from "@tiptap/core";
@@ -14,6 +15,8 @@ import Link from "@tiptap/extension-link";
 import { Bold, CheckSquare, FileSpreadsheet, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Loader2, MoveDiagonal, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
 import { Extension } from "@tiptap/core";
 import { MentionSpreadsheet } from "@/components/MentionSpreadsheet";
+import ErrorBoundary from "@/components/ErrorBoundary";
+import { findSpreadsheetMentionQuery, getSpreadsheetMentionRange, isValidSpreadsheetId } from "@/components/spreadsheetMentionUtils";
 
 export type PendingTaskImage = { uploadId: string; file: File };
 
@@ -118,10 +121,41 @@ type Props = {
   spreadsheets?: Array<{ id: number; name: string }>;
 };
 
-export default function TaskContentEditor({ value, onChange, pendingImages, onPendingImages, attachmentUrls = {}, onImprove, improving = false, spreadsheets = [] }: Props) {
+function TaskContentEditorContent({ value, onChange, pendingImages, onPendingImages, attachmentUrls = {}, onImprove, improving = false, spreadsheets = [] }: Props) {
   const imageInput = useRef<HTMLInputElement>(null);
   const [slashOpen, setSlashOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionMenuPosition, setMentionMenuPosition] = useState<{ top: number; left: number } | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const mountedRef = useRef(false);
+  const pendingChangeRef = useRef<{ content: JSONContent; plainText: string } | null>(null);
+  const changeScheduledRef = useRef(false);
+  const pendingUiRef = useRef<{ slashOpen: boolean; mentionQuery: string | null; position: { top: number; left: number } | null } | null>(null);
+  const uiFrameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (uiFrameRef.current !== null) window.cancelAnimationFrame(uiFrameRef.current);
+      pendingUiRef.current = null;
+      pendingChangeRef.current = null;
+    };
+  }, []);
+  const scheduleEditorUi = (next: { slashOpen: boolean; mentionQuery: string | null; position: { top: number; left: number } | null }) => {
+    pendingUiRef.current = next;
+    if (uiFrameRef.current !== null) return;
+    uiFrameRef.current = window.requestAnimationFrame(() => {
+      uiFrameRef.current = null;
+      const pending = pendingUiRef.current;
+      pendingUiRef.current = null;
+      if (!pending || !mountedRef.current) return;
+      setSlashOpen(pending.slashOpen);
+      setMentionQuery(pending.mentionQuery);
+      setMentionMenuPosition(pending.position);
+    });
+  };
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
@@ -132,7 +166,7 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
       Youtube.configure({ controls: true, nocookie: true, modestBranding: true, width: 640, height: 360 }),
       Placeholder.configure({ placeholder: "Escreva uma descrição… digite / para inserir um bloco" }),
       Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true }),
-      SlashTrigger.configure({ onSlash: () => setSlashOpen(true) }),
+      SlashTrigger.configure({ onSlash: () => scheduleEditorUi({ slashOpen: true, mentionQuery: null, position: null }) }),
     ],
     content: value,
     editorProps: {
@@ -144,12 +178,32 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
     },
     onUpdate: ({ editor: current }) => {
       const json = current.getJSON();
-      onChange(json, taskContentToPlainText(json));
+      pendingChangeRef.current = { content: json, plainText: taskContentToPlainText(json) };
+      if (!changeScheduledRef.current) {
+        changeScheduledRef.current = true;
+        queueMicrotask(() => {
+          changeScheduledRef.current = false;
+          const pending = pendingChangeRef.current;
+          pendingChangeRef.current = null;
+          if (pending && mountedRef.current) onChangeRef.current(pending.content, pending.plainText);
+        });
+      }
       const text = current.state.doc.textBetween(Math.max(0, current.state.selection.from - 1), current.state.selection.from, "\n");
-      setSlashOpen(text === "/");
       const beforeCursor = current.state.doc.textBetween(Math.max(0, current.state.selection.from - 120), current.state.selection.from, "\n");
-      const mention = beforeCursor.match(/(?:^|\s)@([^@\n]*)$/);
-      setMentionQuery(mention ? mention[1] : null);
+      const nextMentionQuery = findSpreadsheetMentionQuery(beforeCursor);
+      let position: { top: number; left: number } | null = null;
+      if (nextMentionQuery !== null) {
+        try {
+          const coords = current.view.coordsAtPos(current.state.selection.from);
+          position = {
+            top: Math.max(8, Math.min(coords.bottom + 6, window.innerHeight - 180)),
+            left: Math.max(8, Math.min(coords.left, window.innerWidth - 300)),
+          };
+        } catch {
+          position = null;
+        }
+      }
+      scheduleEditorUi({ slashOpen: text === "/", mentionQuery: nextMentionQuery, position });
     },
   });
 
@@ -213,10 +267,14 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
   ], [editor]);
   const matchingSpreadsheets = spreadsheets.filter(item => item.name.toLocaleLowerCase("pt-BR").includes((mentionQuery ?? "").trim().toLocaleLowerCase("pt-BR"))).slice(0, 8);
   const insertSpreadsheetMention = (spreadsheet: { id: number; name: string }) => {
-    if (!editor || mentionQuery === null) return;
-    const from = editor.state.selection.from - mentionQuery.length - 1;
-    editor.chain().focus().deleteRange({ from: Math.max(1, from), to: editor.state.selection.from }).insertContent({ type: "spreadsheetMention", attrs: { spreadsheetId: spreadsheet.id, name: spreadsheet.name } }).insertContent(" ").run();
+    if (!editor || mentionQuery === null || !isValidSpreadsheetId(spreadsheet.id)) return;
+    const range = getSpreadsheetMentionRange(editor.state.selection.from, mentionQuery);
+    editor.chain().focus().insertContentAt(range, [
+      { type: "spreadsheetMention", attrs: { spreadsheetId: spreadsheet.id, name: spreadsheet.name } },
+      { type: "text", text: " " },
+    ]).run();
     setMentionQuery(null);
+    setMentionMenuPosition(null);
   };
   if (!editor) return <div className="task-content-loading" role="status">A preparar editor…</div>;
 
@@ -256,11 +314,17 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
       <input ref={imageInput} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => chooseImage(event.currentTarget.files)}/>
     </div>
       <div className="task-content-edit-area tiptap-editor-wrapper" onClick={() => editor.commands.focus()}><EditorContent editor={editor}/></div>
-    {mentionQuery !== null && <div className="task-content-slash-menu spreadsheet-mention-menu" role="listbox" aria-label="As suas planilhas">{matchingSpreadsheets.length ? matchingSpreadsheets.map(item => <button type="button" role="option" key={item.id} onMouseDown={event => event.preventDefault()} onClick={() => insertSpreadsheetMention(item)}><FileSpreadsheet size={15}/>{item.name}<span>Abrir após guardar</span></button>) : <span className="category-option-empty">{spreadsheets.length ? "Nenhuma planilha corresponde à busca." : "Ainda não tem planilhas para mencionar."}</span>}</div>}
+    {mentionQuery !== null && mentionMenuPosition && createPortal(<div className="task-content-slash-menu spreadsheet-mention-menu" style={{ position: "fixed", top: mentionMenuPosition.top, left: mentionMenuPosition.left, zIndex: 80 }} role="listbox" aria-label="As suas planilhas">{matchingSpreadsheets.length ? matchingSpreadsheets.map(item => <button type="button" role="option" key={item.id} onMouseDown={event => event.preventDefault()} onClick={() => insertSpreadsheetMention(item)}><FileSpreadsheet size={15}/>{item.name}<span>Abrir após guardar</span></button>) : <span className="category-option-empty">{spreadsheets.length ? "Nenhuma planilha corresponde à busca." : "Ainda não tem planilhas para mencionar."}</span>}</div>, document.body)}
     <BubbleMenu editor={editor} tippyOptions={{ duration: 100 }}>
       <div className="task-content-bubble" role="toolbar" aria-label="Formatação rápida"><button type="button" aria-label="Negrito" onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={15}/></button><button type="button" aria-label="Itálico" onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={15}/></button><button type="button" aria-label="Adicionar ligação" onClick={() => { const href = window.prompt("Endereço da ligação"); if (href && /^https?:\/\//i.test(href)) editor.chain().focus().setLink({ href }).run(); }}><Link2 size={15}/></button></div>
     </BubbleMenu>
     {slashOpen && <div className="task-content-slash-menu" role="menu" aria-label="Comandos de bloco">{slashCommands.map(({ label, icon: Icon, run }) => <button type="button" role="menuitem" key={label} onMouseDown={event => event.preventDefault()} onClick={() => { run(); setSlashOpen(false); }}><Icon size={15}/>{label}</button>)}</div>}
     <small className="task-content-hint">Digite <kbd>/</kbd> para inserir um bloco · conteúdo privado da sua tarefa</small>
   </section>;
+}
+
+export default function TaskContentEditor(props: Props) {
+  return <ErrorBoundary fallback={<div className="task-content-editor-error" role="alert">Não foi possível abrir o editor de conteúdo. O restante da tarefa continua disponível; feche e reabra a edição para tentar novamente.</div>}>
+    <TaskContentEditorContent {...props}/>
+  </ErrorBoundary>;
 }
