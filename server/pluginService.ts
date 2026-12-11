@@ -19,7 +19,7 @@ export async function listPlugins(userId: number) {
   const installedById = new Map(installations.map(row => [row.pluginId, row]));
   return catalog.map(plugin => {
     const installation = installedById.get(plugin.id);
-    return { ...plugin, route: `/apps/${plugin.id}`, isInstalled: Boolean(installation), isEnabled: installation?.isEnabled ?? false, settingsJson: installation?.settingsJson ?? {}, installedAt: installation?.installedAt ?? null };
+    return { ...plugin, isAuthor: plugin.authorId === userId, route: `/apps/${plugin.id}`, isInstalled: Boolean(installation), isEnabled: installation?.isEnabled ?? false, settingsJson: installation?.settingsJson ?? {}, installedAt: installation?.installedAt ?? null };
   });
 }
 
@@ -54,6 +54,15 @@ export async function installPlugin(userId: number, pluginId: string) {
   if (!plugin) throw new TRPCError({ code: "NOT_FOUND", message: "Plugin aprovado não encontrado no catálogo." });
   const [installation] = await db.insert(userPlugins).values({ userId, pluginId, isEnabled: true }).onConflictDoUpdate({ target: [userPlugins.userId, userPlugins.pluginId], set: { isEnabled: true } }).returning();
   return installation;
+}
+
+export async function deletePlugin(userId: number, role: "user" | "admin", pluginId: string) {
+  const db = await database();
+  const [plugin] = await db.select({ id: plugins.id, authorId: plugins.authorId }).from(plugins).where(eq(plugins.id, pluginId)).limit(1);
+  if (!plugin) throw new TRPCError({ code: "NOT_FOUND", message: "Plugin não encontrado." });
+  if (plugin.authorId !== userId && role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "Você não tem autorização para excluir este plugin." });
+  await db.delete(plugins).where(eq(plugins.id, pluginId));
+  return { success: true as const };
 }
 
 export async function uninstallPlugin(userId: number, pluginId: string) {

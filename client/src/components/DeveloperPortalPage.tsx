@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, Check, Clipboard, Code2, KeyRound, LoaderCircle, RefreshCw, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Check, Clipboard, Code2, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -30,6 +30,8 @@ export default function DeveloperPortalPage({ onBack }: { onBack: () => void }) 
   const [keyName, setKeyName] = useState("");
   const keys = trpc.plugin.developerKeys.list.useQuery(undefined, { retry: false });
   const plugins = trpc.plugin.developerPlugins.list.useQuery(undefined, { retry: false });
+  const removePlugin = trpc.plugin.delete.useMutation({ onSuccess: async () => { await Promise.all([plugins.refetch(), utils.plugin.list.invalidate()]); toast.success("Plugin excluído e desinstalado para todos os usuários."); }, onError: error => toast.error(error.message) });
+  const utils = trpc.useUtils();
   const createKey = trpc.plugin.developerKeys.create.useMutation({
     onSuccess: (result) => {
       setGeneratedKey(result);
@@ -67,7 +69,7 @@ export default function DeveloperPortalPage({ onBack }: { onBack: () => void }) 
 
     <section className="developer-panel" aria-labelledby="developer-submissions-title">
       <div className="developer-panel-heading"><span className="developer-panel-icon"><Check size={19}/></span><div><h3 id="developer-submissions-title">Seus plugins enviados</h3><p>Acompanhe a situação das suas submissões.</p></div></div>
-      {plugins.isLoading ? <p className="developer-muted" role="status">Carregando submissões…</p> : plugins.isError ? <div className="developer-inline-error" role="alert">Não foi possível carregar suas submissões.</div> : submitted.length ? <div className="developer-submissions">{submitted.map(plugin => <article key={String(plugin.id)}><div><h4>{plugin.name}</h4><small>Enviado em {formatDate(plugin.createdAt)}</small></div><span className={`developer-status status-${plugin.status.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>{statusLabel(plugin.status)}</span></article>)}</div> : <div className="developer-empty"><p>Você ainda não enviou nenhum plugin.</p><button type="button" className="button-secondary" onClick={onBack}>Abrir a Loja de Plugins</button></div>}
+      {plugins.isLoading ? <p className="developer-muted" role="status">Carregando submissões…</p> : plugins.isError ? <div className="developer-inline-error" role="alert">Não foi possível carregar suas submissões.</div> : submitted.length ? <div className="developer-submissions">{submitted.map(plugin => <article key={String(plugin.id)}><div><h4>{plugin.name}</h4><small>Enviado em {formatDate(plugin.createdAt)}</small></div><span className={`developer-status status-${plugin.status.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>{statusLabel(plugin.status)}</span><button type="button" className="icon-button" aria-label={`Excluir ${plugin.name}`} onClick={() => { if (window.confirm("Tem certeza que deseja excluir o plugin? Esta ação não pode ser desfeita e ele será desinstalado de todos os usuários.")) removePlugin.mutate({ pluginId: String(plugin.id) }); }} disabled={removePlugin.isPending}><Trash2 size={15}/></button></article>)}</div> : <div className="developer-empty"><p>Você ainda não enviou nenhum plugin.</p><button type="button" className="button-secondary" onClick={onBack}>Abrir a Loja de Plugins</button></div>}
     </section>
   </section>;
 }

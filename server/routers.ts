@@ -5,7 +5,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ensureDefaultCategoriesForUser, getDb } from "./db";
 import { taskBoards, taskBoardColumns, categories, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
-import { getPlugin, installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
+import { deletePlugin, getPlugin, installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
 import { disconnectGoogleCalendar, getCalendarConnectionStatus, importGoogleEventAsTask, listCalendarMappings, listExternalGoogleCalendarEvents, removeTaskFromGoogleCalendar, syncTaskToGoogleCalendar } from "./googleCalendarService";
@@ -114,6 +114,7 @@ export const appRouter = router({
     developerPlugins: router({ list: protectedProcedure.query(({ ctx }) => listDeveloperPlugins(ctx.user.id)) }),
     install: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => installPlugin(ctx.user.id, input.pluginId)),
     uninstall: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => uninstallPlugin(ctx.user.id, input.pluginId)),
+    delete: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ ctx, input }) => deletePlugin(ctx.user.id, ctx.user.role, input.pluginId)),
     submit: protectedProcedure.input(z.object({ name: z.string().trim().min(2).max(120), description: z.string().trim().min(20).max(1000), repoUrl: z.string().url().max(2048).refine(value => value.startsWith("https://"), "A URL do repositório deve usar HTTPS."), entrypointUrl: z.preprocess(value => value === "" ? null : value, z.string().url().max(2048).refine(value => { try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; } catch { return false; } }, "A URL do plugin deve usar HTTPS e não pode conter credenciais.").nullable()).optional(), category: z.string().trim().min(2).max(80), visibility: z.enum(["public", "private"]).default("public") })).mutation(({ ctx, input }) => submitPlugin(ctx.user.id, input)),
     admin: router({
       pending: adminProcedure.query(() => listPendingPlugins()),

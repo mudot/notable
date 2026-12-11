@@ -47,6 +47,18 @@ describe("Marketplace de Plugins (PGlite + tRPC)", () => {
     await expect(callerFor(owner).plugin.install({ pluginId: "unapproved-plugin" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  it("permite excluir apenas ao autor ou admin e remove instalações em cascata", async () => {
+    const owner = await addPerson("delete-owner");
+    const other = await addPerson("delete-other");
+    const admin = await addPerson("delete-admin");
+    const plugin = await callerFor(owner).plugin.submit({ name: "Plugin privado", description: "Plugin privado usado para testar a exclusão definitiva.", repoUrl: "https://github.com/example/private", category: "Teste", visibility: "private" });
+    await callerFor(owner).plugin.install({ pluginId: plugin.id });
+    await expect(callerFor(other).plugin.delete({ pluginId: plugin.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await callerFor(admin, "admin").plugin.delete({ pluginId: plugin.id });
+    expect(await db.select().from(plugins).where(eq(plugins.id, plugin.id)).limit(1)).toHaveLength(0);
+    expect(await db.select().from(userPlugins).where(eq(userPlugins.pluginId, plugin.id)).limit(5)).toHaveLength(0);
+  });
+
   it("submete para revisão, bloqueia moderação de usuário comum e permite aprovar/rejeitar apenas como admin", async () => {
     const author = await addPerson("author");
     const admin = await addPerson("admin");
