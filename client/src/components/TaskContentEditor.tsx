@@ -11,8 +11,9 @@ import Image from "@tiptap/extension-image";
 import Youtube from "@tiptap/extension-youtube";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
-import { Bold, CheckSquare, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Loader2, MoveDiagonal, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
+import { Bold, CheckSquare, FileSpreadsheet, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Loader2, MoveDiagonal, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
 import { Extension } from "@tiptap/core";
+import { MentionSpreadsheet } from "@/components/MentionSpreadsheet";
 
 export type PendingTaskImage = { uploadId: string; file: File };
 
@@ -114,14 +115,17 @@ type Props = {
   attachmentUrls?: Record<string, string>;
   onImprove: (text: string) => Promise<string | null>;
   improving?: boolean;
+  spreadsheets?: Array<{ id: number; name: string }>;
 };
 
-export default function TaskContentEditor({ value, onChange, pendingImages, onPendingImages, attachmentUrls = {}, onImprove, improving = false }: Props) {
+export default function TaskContentEditor({ value, onChange, pendingImages, onPendingImages, attachmentUrls = {}, onImprove, improving = false, spreadsheets = [] }: Props) {
   const imageInput = useRef<HTMLInputElement>(null);
   const [slashOpen, setSlashOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
+      MentionSpreadsheet,
       TaskList,
       RichTaskItem,
       RichImage,
@@ -143,6 +147,9 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
       onChange(json, taskContentToPlainText(json));
       const text = current.state.doc.textBetween(Math.max(0, current.state.selection.from - 1), current.state.selection.from, "\n");
       setSlashOpen(text === "/");
+      const beforeCursor = current.state.doc.textBetween(Math.max(0, current.state.selection.from - 120), current.state.selection.from, "\n");
+      const mention = beforeCursor.match(/(?:^|\s)@([^@\n]*)$/);
+      setMentionQuery(mention ? mention[1] : null);
     },
   });
 
@@ -204,6 +211,13 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
     { label: "Lista numerada", icon: ListOrdered, run: () => editor?.chain().focus().toggleOrderedList().run() },
     { label: "Checklist", icon: CheckSquare, run: () => editor?.chain().focus().toggleTaskList().run() },
   ], [editor]);
+  const matchingSpreadsheets = spreadsheets.filter(item => item.name.toLocaleLowerCase("pt-BR").includes((mentionQuery ?? "").trim().toLocaleLowerCase("pt-BR"))).slice(0, 8);
+  const insertSpreadsheetMention = (spreadsheet: { id: number; name: string }) => {
+    if (!editor || mentionQuery === null) return;
+    const from = editor.state.selection.from - mentionQuery.length - 1;
+    editor.chain().focus().deleteRange({ from: Math.max(1, from), to: editor.state.selection.from }).insertContent({ type: "spreadsheetMention", attrs: { spreadsheetId: spreadsheet.id, name: spreadsheet.name } }).insertContent(" ").run();
+    setMentionQuery(null);
+  };
   if (!editor) return <div className="task-content-loading" role="status">A preparar editor…</div>;
 
   const improveSelection = async () => {
@@ -242,6 +256,7 @@ export default function TaskContentEditor({ value, onChange, pendingImages, onPe
       <input ref={imageInput} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => chooseImage(event.currentTarget.files)}/>
     </div>
       <div className="task-content-edit-area tiptap-editor-wrapper" onClick={() => editor.commands.focus()}><EditorContent editor={editor}/></div>
+    {mentionQuery !== null && <div className="task-content-slash-menu spreadsheet-mention-menu" role="listbox" aria-label="As suas planilhas">{matchingSpreadsheets.length ? matchingSpreadsheets.map(item => <button type="button" role="option" key={item.id} onMouseDown={event => event.preventDefault()} onClick={() => insertSpreadsheetMention(item)}><FileSpreadsheet size={15}/>{item.name}<span>Abrir após guardar</span></button>) : <span className="category-option-empty">{spreadsheets.length ? "Nenhuma planilha corresponde à busca." : "Ainda não tem planilhas para mencionar."}</span>}</div>}
     <BubbleMenu editor={editor} tippyOptions={{ duration: 100 }}>
       <div className="task-content-bubble" role="toolbar" aria-label="Formatação rápida"><button type="button" aria-label="Negrito" onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={15}/></button><button type="button" aria-label="Itálico" onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={15}/></button><button type="button" aria-label="Adicionar ligação" onClick={() => { const href = window.prompt("Endereço da ligação"); if (href && /^https?:\/\//i.test(href)) editor.chain().focus().setLink({ href }).run(); }}><Link2 size={15}/></button></div>
     </BubbleMenu>

@@ -9,7 +9,10 @@ const UniverSpreadsheetEditor = lazy(() => import("@/components/UniverSpreadshee
 export default function SpreadsheetPage({ onExit }: { onExit?: () => void }) {
   const utils = trpc.useUtils();
   const documents = trpc.spreadsheet.list.useQuery(undefined, { retry: false, staleTime: 30_000 });
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<number | null>(() => {
+    const requested = Number(new URLSearchParams(window.location.search).get("open"));
+    return Number.isSafeInteger(requested) && requested > 0 ? requested : null;
+  });
   const createSpreadsheet = trpc.spreadsheet.create.useMutation({
     onSuccess: async created => {
       await utils.spreadsheet.list.invalidate();

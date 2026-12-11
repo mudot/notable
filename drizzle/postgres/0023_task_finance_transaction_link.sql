@@ -1,0 +1,2 @@
+ALTER TABLE "tasks" ADD COLUMN "financeTransactionId" integer;--> statement-breakpoint
+ALTER TABLE "tasks" ADD CONSTRAINT "tasks_financeTransactionId_finance_transactions_id_fk" FOREIGN KEY ("financeTransactionId") REFERENCES "public"."finance_transactions"("id") ON DELETE set null ON UPDATE no action;

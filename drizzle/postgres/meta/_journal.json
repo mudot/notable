@@ -162,6 +162,20 @@
       "when": 1797011428337,
       "tag": "0022_silent_machine_man",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797012056384,
+      "tag": "0023_task_finance_transaction_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797012612863,
+      "tag": "0024_finance_transaction_paid_status",
+      "breakpoints": true
     }
   ]
 }

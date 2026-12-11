@@ -53,6 +53,7 @@ const taskFields = z.object({
   priority: prioritySchema.default("medium"),
   status: statusSchema.default("todo"),
   categoryId: z.number().int().positive().nullable().optional(),
+  financeTransactionId: z.number().int().positive().nullable().optional(),
   recurrenceRule: recurrenceRuleSchema.nullable().optional(),
 });
 
@@ -95,6 +96,12 @@ async function assertOwnedCategory(db: NonNullable<Awaited<ReturnType<typeof get
   if (!category) throw new TRPCError({ code: "BAD_REQUEST", message: "Categoria inválida." });
 }
 
+async function assertOwnedFinanceTransaction(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, userId: number, transactionId?: number | null) {
+  if (!transactionId) return;
+  const [transaction] = await db.select({ id: financeTransactions.id }).from(financeTransactions).where(and(eq(financeTransactions.id, transactionId), eq(financeTransactions.userId, userId))).limit(1);
+  if (!transaction) throw new TRPCError({ code: "BAD_REQUEST", message: "Transação inválida ou pertencente a outro utilizador." });
+}
+
 async function assertOwnedTask(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, userId: number, taskId: number) {
   const [task] = await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId))).limit(1);
   if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
@@ -107,6 +114,7 @@ function visibleTaskFields() {
     userId: sql<number | null>`case when ${isShared} then null else ${tasks.userId} end`,
     categoryId: sql<number | null>`case when ${isShared} then null else ${tasks.categoryId} end`,
     columnId: sql<number | null>`case when ${isShared} then null else ${tasks.columnId} end`,
+    financeTransactionId: sql<number | null>`case when ${isShared} then null else ${tasks.financeTransactionId} end`,
     parentTaskId: sql<number | null>`case when ${isShared} then null else ${tasks.parentTaskId} end`,
     recurrenceRule: sql<TaskRecurrenceRule | null>`case when ${isShared} then null else ${tasks.recurrenceRule} end`,
     reminderMinutes: sql<number | null>`case when ${isShared} then null else ${tasks.reminderMinutes} end`,
@@ -145,7 +153,7 @@ export const appRouter = router({
 			const transactions = await db.select().from(financeTransactions).where(eq(financeTransactions.userId, ctx.user.id)).orderBy(desc(financeTransactions.date), desc(financeTransactions.createdAt));
 			return transactions.map(transaction => ({ ...transaction, amount: Number(transaction.amount) }));
 		}),
-		updateTransaction: protectedProcedure.input(financeTransactionFields.partial().extend({ id: z.number().int().positive() }).refine(input => Object.keys(input).some(key => key !== "id"), "Informe pelo menos um campo para atualizar.")).mutation(async ({ ctx, input }) => {
+			updateTransaction: protectedProcedure.input(financeTransactionFields.partial().extend({ id: z.number().int().positive(), isPaid: z.boolean().optional() }).refine(input => Object.keys(input).some(key => key !== "id"), "Informe pelo menos um campo para atualizar.")).mutation(async ({ ctx, input }) => {
 			const db = await database();
 			const { id, amount, ...changes } = input;
 			const [transaction] = await db.update(financeTransactions).set({ ...changes, ...(amount === undefined ? {} : { amount: amount.toFixed(2) }) }).where(and(eq(financeTransactions.id, id), eq(financeTransactions.userId, ctx.user.id))).returning();
@@ -497,13 +505,14 @@ export const appRouter = router({
     create: protectedProcedure.input(taskFields).mutation(async ({ ctx, input }) => {
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
+      await assertOwnedFinanceTransaction(db, ctx.user.id, input.financeTransactionId);
       const prepared = withInitialRecurrence(input);
       const [result] = await db.insert(tasks).values({ ...prepared, userId: ctx.user.id, description: prepared.description ?? null, contentJson: validateTaskContentJson(prepared.contentJson) ?? (prepared.description ? legacyDescriptionDocument(prepared.description) : null), dueAt: prepared.dueAt ?? null, categoryId: prepared.categoryId ?? null }).returning({ id: tasks.id });
       return { id: result.id };
     }),
     createMany: protectedProcedure.input(z.array(taskFields).min(2).max(30)).mutation(async ({ ctx, input }) => {
       const db = await database();
-      for (const task of input) await assertOwnedCategory(db, ctx.user.id, task.categoryId);
+      for (const task of input) { await assertOwnedCategory(db, ctx.user.id, task.categoryId); await assertOwnedFinanceTransaction(db, ctx.user.id, task.financeTransactionId); }
       const prepared = input.map(task => withInitialRecurrence(task));
       await db.insert(tasks).values(prepared.map(task => ({ ...task, userId: ctx.user.id, description: task.description ?? null, contentJson: validateTaskContentJson(task.contentJson) ?? (task.description ? legacyDescriptionDocument(task.description) : null), dueAt: task.dueAt ?? null, categoryId: task.categoryId ?? null })));
       return { count: input.length };
@@ -511,6 +520,7 @@ export const appRouter = router({
     update: protectedProcedure.input(taskFields.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
+      await assertOwnedFinanceTransaction(db, ctx.user.id, input.financeTransactionId);
       return db.transaction(async tx => {
         const [existing] = await tx.select().from(tasks).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id))).for("update").limit(1);
         if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
@@ -520,7 +530,7 @@ export const appRouter = router({
             : withInitialRecurrence(input).recurrenceRule
           : null;
         if (recurrenceRule && !input.dueAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Defina data e hora para configurar a recorrência." });
-        await tx.update(tasks).set({ title: input.title, description: input.description ?? null, contentJson: validateTaskContentJson(input.contentJson) ?? (input.description ? legacyDescriptionDocument(input.description) : null), dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null, recurrenceRule }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+        await tx.update(tasks).set({ title: input.title, description: input.description ?? null, contentJson: validateTaskContentJson(input.contentJson) ?? (input.description ? legacyDescriptionDocument(input.description) : null), dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null, financeTransactionId: input.financeTransactionId ?? null, recurrenceRule }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
         if (existing.status !== "done" && input.status === "done" && recurrenceRule && input.dueAt) {
           const nextDueAt = nextRecurrenceDate(recurrenceRule, input.dueAt);
           if (nextDueAt) {

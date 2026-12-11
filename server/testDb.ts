@@ -55,6 +55,10 @@ export async function createPgliteTestDb(): Promise<TestDatabase> {
     await client.exec(financeMigration.replace(/--> statement-breakpoint/g, ""));
     const spreadsheetMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0022_silent_machine_man.sql"), "utf8");
     await client.exec(spreadsheetMigration.replace(/--> statement-breakpoint/g, ""));
+    const taskFinanceLinkMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0023_task_finance_transaction_link.sql"), "utf8");
+    await client.exec(taskFinanceLinkMigration.replace(/--> statement-breakpoint/g, ""));
+    const financePaidMigration = await readFile(resolve(process.cwd(), "drizzle/postgres/0024_finance_transaction_paid_status.sql"), "utf8");
+    await client.exec(financePaidMigration.replace(/--> statement-breakpoint/g, ""));
     const database = drizzle(client, { schema });
     installDbForTests(database as unknown as TestDatabase, () => client.close());
     return database as unknown as TestDatabase;

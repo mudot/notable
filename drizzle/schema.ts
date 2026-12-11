@@ -291,6 +291,7 @@ export const tasks = pgTable("tasks", {
   userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   categoryId: integer("categoryId").references(() => categories.id, { onDelete: "set null" }),
   columnId: integer("columnId").references(() => taskBoardColumns.id, { onDelete: "set null" }),
+  financeTransactionId: integer("financeTransactionId").references(() => financeTransactions.id, { onDelete: "set null" }),
   title: varchar("title", { length: 240 }).notNull(),
   description: text("description"),
   contentJson: jsonb("contentJson").$type<Record<string, unknown> | null>(),
@@ -357,9 +358,10 @@ export const financeTransactions = pgTable("finance_transactions", {
 	type: financeTransactionTypeEnum("type").notNull(),
 	amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
 	description: varchar("description", { length: 240 }).notNull(),
-	category: varchar("category", { length: 80 }).notNull(),
-	date: date("date").notNull(),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  category: varchar("category", { length: 80 }).notNull(),
+  date: date("date").notNull(),
+  isPaid: boolean("isPaid").default(false).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerDateIdx: index("finance_transactions_user_date_idx").on(table.userId, table.date), ownerIdx: index("finance_transactions_user_id_idx").on(table.userId) }));
 
 export const spreadsheets = pgTable("spreadsheets", {
@@ -473,7 +475,7 @@ export const teamActivityLogRelations = relations(teamActivityLog, ({ one }) => 
 export const teamSubtasksRelations = relations(teamSubtasks, ({ one }) => ({ task: one(teamTasks, { fields: [teamSubtasks.taskId], references: [teamTasks.id] }), assignee: one(users, { fields: [teamSubtasks.assigneeId], references: [users.id] }) }));
 export const teamAttachmentsRelations = relations(teamAttachments, ({ one }) => ({ team: one(teams, { fields: [teamAttachments.teamId], references: [teams.id] }), task: one(teamTasks, { fields: [teamAttachments.taskId], references: [teamTasks.id] }), feedPost: one(teamFeed, { fields: [teamAttachments.feedId], references: [teamFeed.id] }), uploader: one(users, { fields: [teamAttachments.uploaderId], references: [users.id] }) }));
 export const notificationsRelations = relations(notifications, ({ one }) => ({ user: one(users, { fields: [notifications.userId], references: [users.id] }), team: one(teams, { fields: [notifications.teamId], references: [teams.id] }) }));
-export const tasksRelations = relations(tasks, ({ one, many }) => ({ user: one(users, { fields: [tasks.userId], references: [users.id] }), category: one(categories, { fields: [tasks.categoryId], references: [categories.id] }), subtasks: many(subtasks), attachments: many(taskAttachments) }));
+export const tasksRelations = relations(tasks, ({ one, many }) => ({ user: one(users, { fields: [tasks.userId], references: [users.id] }), category: one(categories, { fields: [tasks.categoryId], references: [categories.id] }), financeTransaction: one(financeTransactions, { fields: [tasks.financeTransactionId], references: [financeTransactions.id] }), subtasks: many(subtasks), attachments: many(taskAttachments) }));
 export const categoriesRelations = relations(categories, ({ one, many }) => ({ user: one(users, { fields: [categories.userId], references: [users.id] }), tasks: many(tasks), taskTemplates: many(taskTemplates) }));
 export const subtasksRelations = relations(subtasks, ({ one }) => ({ user: one(users, { fields: [subtasks.userId], references: [users.id] }), task: one(tasks, { fields: [subtasks.taskId], references: [tasks.id] }) }));
 export const taskTemplatesRelations = relations(taskTemplates, ({ one }) => ({ user: one(users, { fields: [taskTemplates.userId], references: [users.id] }), category: one(categories, { fields: [taskTemplates.categoryId], references: [categories.id] }) }));

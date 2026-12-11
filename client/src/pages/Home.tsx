@@ -156,6 +156,7 @@ export default function Home() {
         sharedByName: null,
         categoryId: variables.categoryId ?? null,
         columnId: column?.id ?? null,
+        financeTransactionId: variables.financeTransactionId ?? null,
         title: variables.title,
         description: variables.description ?? null,
         contentJson: variables.contentJson as Task["contentJson"],

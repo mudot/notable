@@ -81,7 +81,7 @@ describe("assistente de tarefas via Gemini", () => {
     const payload = mocks.createCompletion.mock.calls[0][0];
     expect(payload.model).toBe("gemini-3.8-flash");
     expect(payload.tool_choice).toBe("auto");
-    expect(payload.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["create_task", "update_task", "list_group_tasks", "create_group_task", "list_calendar_events"]);
+    expect(payload.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["create_task", "update_task", "list_group_tasks", "create_group_task", "list_calendar_events", "list_spreadsheets", "create_spreadsheet", "list_financial_transactions", "create_financial_transaction"]);
     expect(payload.messages[0]).toMatchObject({ role: "system", content: expect.stringContaining("Responda sempre em português brasileiro") });
   });
 
