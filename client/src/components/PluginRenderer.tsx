@@ -7,6 +7,7 @@ import { themedPluginEntrypoint } from "@/lib/pluginEntrypoint";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useAuth } from "@/_core/hooks/useAuth";
 import PluginPlaceholderPage from "@/components/PluginPlaceholderPage";
+import FinancePage from "@/pages/FinancePage";
 
 type PluginDetail = inferRouterOutputs<AppRouter>["plugin"]["get"];
 const SANDBOX_ORIGINS = new Set(["https://cdpn.io", "https://codepen.io", "https://cdpn.dev"]);
@@ -16,7 +17,7 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const createTask = trpc.task.create.useMutation();
-  const pluginQuery = trpc.plugin.get.useQuery({ pluginId }, { retry: false });
+  const pluginQuery = trpc.plugin.get.useQuery({ pluginId }, { retry: false, enabled: pluginId !== "finance" });
   const plugin = pluginQuery.data as PluginDetail | undefined;
   const entrypoint = typeof plugin?.entrypointUrl === "string" ? plugin.entrypointUrl : null;
   const pluginToken = useMemo(() => crypto.randomUUID(), [pluginId]);
@@ -66,6 +67,7 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
     return () => window.removeEventListener("message", onMessage);
   }, [pluginOrigin, pluginToken, permissions, user, utils.task.list, createTask]);
 
+  if (pluginId === "finance") return <FinancePage />;
   if (pluginQuery.isLoading) return <section className="plugin-renderer-state" role="status"><LoaderCircle size={19} className="plugin-spinner"/>Carregando plugin…</section>;
   if (pluginQuery.isError || !plugin) return <section className="plugin-renderer-state" role="alert"><h2>Não foi possível abrir este plugin</h2><p>{pluginQuery.error?.message ?? "O plugin não está disponível para esta conta."}</p><div><button type="button" className="button-secondary" onClick={onBack}><ArrowLeft size={15}/>Voltar à loja</button><button type="button" className="button-quiet" onClick={() => void pluginQuery.refetch()}>Tentar novamente</button></div></section>;
   if (!entrypoint) return <PluginPlaceholderPage pluginId={plugin.id} pluginName={plugin.name} onBack={onBack}/>;

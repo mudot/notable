@@ -4,7 +4,7 @@ import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ensureDefaultCategoriesForUser, getDb } from "./db";
-import { taskBoards, taskBoardColumns, categories, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
+import { taskBoards, taskBoardColumns, categories, financeTransactions, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
 import { deletePlugin, getPlugin, installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
@@ -62,6 +62,18 @@ function withInitialRecurrence<T extends { dueAt?: Date | null; recurrenceRule?:
   return { ...task, recurrenceRule: normalizeRecurrenceRule(task.recurrenceRule, task.dueAt) };
 }
 const categoryFields = z.object({ name: z.string().trim().min(1).max(80), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/) });
+const financeAmountSchema = z.number().positive().max(9_999_999_999.99).refine(value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6, "O valor pode ter no máximo duas casas decimais.");
+const financeDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
+	const parsed = new Date(`${value}T00:00:00.000Z`);
+	return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}, "Informe uma data válida.");
+const financeTransactionFields = z.object({
+	type: z.enum(["income", "expense"]),
+	amount: financeAmountSchema,
+	description: z.string().trim().min(1).max(240),
+	category: z.string().trim().min(1).max(80),
+	date: financeDateSchema,
+});
 const templateFields = z.object({
   name: z.string().trim().min(1).max(120),
   title: z.string().trim().min(1).max(240),
@@ -122,6 +134,31 @@ export const appRouter = router({
       reject: adminProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).mutation(({ input }) => reviewPlugin(input.pluginId, "rejected")),
     }),
   }),
+  finance: router({
+		createTransaction: protectedProcedure.input(financeTransactionFields).mutation(async ({ ctx, input }) => {
+			const db = await database();
+			const [transaction] = await db.insert(financeTransactions).values({ ...input, amount: input.amount.toFixed(2), userId: ctx.user.id }).returning();
+			return { ...transaction, amount: Number(transaction.amount) };
+		}),
+		listTransactions: protectedProcedure.query(async ({ ctx }) => {
+			const db = await database();
+			const transactions = await db.select().from(financeTransactions).where(eq(financeTransactions.userId, ctx.user.id)).orderBy(desc(financeTransactions.date), desc(financeTransactions.createdAt));
+			return transactions.map(transaction => ({ ...transaction, amount: Number(transaction.amount) }));
+		}),
+		updateTransaction: protectedProcedure.input(financeTransactionFields.partial().extend({ id: z.number().int().positive() }).refine(input => Object.keys(input).some(key => key !== "id"), "Informe pelo menos um campo para atualizar.")).mutation(async ({ ctx, input }) => {
+			const db = await database();
+			const { id, amount, ...changes } = input;
+			const [transaction] = await db.update(financeTransactions).set({ ...changes, ...(amount === undefined ? {} : { amount: amount.toFixed(2) }) }).where(and(eq(financeTransactions.id, id), eq(financeTransactions.userId, ctx.user.id))).returning();
+			if (!transaction) throw new TRPCError({ code: "NOT_FOUND", message: "Transação não encontrada." });
+			return { ...transaction, amount: Number(transaction.amount) };
+		}),
+		deleteTransaction: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+			const db = await database();
+			const [deleted] = await db.delete(financeTransactions).where(and(eq(financeTransactions.id, input.id), eq(financeTransactions.userId, ctx.user.id))).returning({ id: financeTransactions.id });
+			if (!deleted) throw new TRPCError({ code: "NOT_FOUND", message: "Transação não encontrada." });
+			return { success: true as const };
+		}),
+	}),
   assistant: router({
     chat: protectedProcedure.input(taskAssistantInput).mutation(({ ctx, input }) => chatWithTaskAssistant(ctx.user.id, input)),
   }),
