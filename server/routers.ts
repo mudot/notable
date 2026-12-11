@@ -1,10 +1,10 @@
-import { and, asc, desc, eq, getTableColumns, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ensureDefaultCategoriesForUser, getDb } from "./db";
-import { taskBoards, taskBoardColumns, categories, financeTransactions, spreadsheets, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
+import { taskBoards, taskBoardColumns, categories, financeTransactions, notifications, spreadsheets, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
 import { deletePlugin, getPlugin, installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
@@ -25,6 +25,7 @@ import { getTeamTimerState, pauseTeamTimer, startTeamTimer } from "./teamTimeTra
 import { configureTeamUrgentWebhook, teamUrgentWebhookConfigured } from "./teamWebhookService";
 import { beginTeamJiraAuthorization, connectTeamJiraWithApiToken, createJiraIssueFromTeamTask, disconnectTeamJira, getTeamJiraStatus, importTeamJiraIssue, listTeamJiraIssues, listServiceDeskRequests, syncServiceDeskUpdates } from "./teamJiraService";
 import { validateTaskContentJson, legacyDescriptionDocument } from "./taskContent";
+import { newlyMentionedUserIds } from "./taskMentions";
 import { invokeLLM } from "./_core/llm";
 import { createJsmBrowserStreamTicket, finishJsmBrowserLogin, getJsmBrowserLoginStatus, startJsmBrowserLogin } from "./teamJiraBrowserService";
 import { createDeveloperApiKey, listDeveloperApiKeys, listDeveloperPlugins } from "./developerApi";
@@ -105,6 +106,22 @@ async function assertOwnedFinanceTransaction(db: NonNullable<Awaited<ReturnType<
 async function assertOwnedTask(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, userId: number, taskId: number) {
   const [task] = await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId))).limit(1);
   if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+}
+
+type TaskMentionWriter = Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "insert" | "select">;
+
+async function notifyTaskMentions(db: TaskMentionWriter, input: { actorId: number; actorName: string | null; taskId: number; userIds: number[] }) {
+  const candidates = [...new Set(input.userIds)].filter(userId => userId !== input.actorId);
+  if (!candidates.length) return;
+  const recipients = await db.select({ id: users.id }).from(users).where(inArray(users.id, candidates));
+  if (!recipients.length) return;
+  await db.insert(notifications).values(recipients.map(({ id }) => ({
+    userId: id,
+    title: "Você foi mencionado",
+    message: `${input.actorName?.trim() || "Alguém"} mencionou você em uma tarefa.`,
+    type: "mention" as const,
+    link: `/tasks?taskId=${input.taskId}`,
+  })));
 }
 
 function visibleTaskFields() {
@@ -384,6 +401,16 @@ export const appRouter = router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(() => ({ success: true } as const)),
   }),
+  user: router({
+    search: protectedProcedure.input(z.object({ query: z.string().trim().min(2).max(120) })).query(async ({ ctx, input }) => {
+      const db = await database();
+      const escapedQuery = input.query.replace(/[\\%_]/g, "\\$&");
+      const pattern = `%${escapedQuery}%`;
+      return db.select({ id: users.id, name: users.name, email: users.email }).from(users)
+        .where(and(sql`${users.id} <> ${ctx.user.id}`, isNotNull(users.email), or(ilike(users.name, pattern), ilike(users.email, pattern))))
+        .orderBy(asc(users.name), asc(users.email)).limit(8);
+    }),
+  }),
   taskBoard: router({
     list: protectedProcedure.query(async ({ ctx }) => {
       const db = await database();
@@ -507,15 +534,25 @@ export const appRouter = router({
       await assertOwnedCategory(db, ctx.user.id, input.categoryId);
       await assertOwnedFinanceTransaction(db, ctx.user.id, input.financeTransactionId);
       const prepared = withInitialRecurrence(input);
-      const [result] = await db.insert(tasks).values({ ...prepared, userId: ctx.user.id, description: prepared.description ?? null, contentJson: validateTaskContentJson(prepared.contentJson) ?? (prepared.description ? legacyDescriptionDocument(prepared.description) : null), dueAt: prepared.dueAt ?? null, categoryId: prepared.categoryId ?? null }).returning({ id: tasks.id });
-      return { id: result.id };
+      const contentJson = validateTaskContentJson(prepared.contentJson) ?? (prepared.description ? legacyDescriptionDocument(prepared.description) : null);
+      return db.transaction(async tx => {
+        const [result] = await tx.insert(tasks).values({ ...prepared, userId: ctx.user.id, description: prepared.description ?? null, contentJson, dueAt: prepared.dueAt ?? null, categoryId: prepared.categoryId ?? null }).returning({ id: tasks.id, title: tasks.title });
+        await notifyTaskMentions(tx, { actorId: ctx.user.id, actorName: ctx.user.name, taskId: result.id, userIds: newlyMentionedUserIds(contentJson, null) });
+        return { id: result.id };
+      });
     }),
     createMany: protectedProcedure.input(z.array(taskFields).min(2).max(30)).mutation(async ({ ctx, input }) => {
       const db = await database();
       for (const task of input) { await assertOwnedCategory(db, ctx.user.id, task.categoryId); await assertOwnedFinanceTransaction(db, ctx.user.id, task.financeTransactionId); }
-      const prepared = input.map(task => withInitialRecurrence(task));
-      await db.insert(tasks).values(prepared.map(task => ({ ...task, userId: ctx.user.id, description: task.description ?? null, contentJson: validateTaskContentJson(task.contentJson) ?? (task.description ? legacyDescriptionDocument(task.description) : null), dueAt: task.dueAt ?? null, categoryId: task.categoryId ?? null })));
-      return { count: input.length };
+      const prepared = input.map(task => {
+        const withRecurrence = withInitialRecurrence(task);
+        return { ...withRecurrence, description: withRecurrence.description ?? null, contentJson: validateTaskContentJson(withRecurrence.contentJson) ?? (withRecurrence.description ? legacyDescriptionDocument(withRecurrence.description) : null), dueAt: withRecurrence.dueAt ?? null, categoryId: withRecurrence.categoryId ?? null };
+      });
+      return db.transaction(async tx => {
+        const inserted = await tx.insert(tasks).values(prepared.map(task => ({ ...task, userId: ctx.user.id }))).returning({ id: tasks.id, title: tasks.title, contentJson: tasks.contentJson });
+        for (const task of inserted) await notifyTaskMentions(tx, { actorId: ctx.user.id, actorName: ctx.user.name, taskId: task.id, userIds: newlyMentionedUserIds(task.contentJson, null) });
+        return { count: input.length };
+      });
     }),
     update: protectedProcedure.input(taskFields.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const db = await database();
@@ -524,13 +561,15 @@ export const appRouter = router({
       return db.transaction(async tx => {
         const [existing] = await tx.select().from(tasks).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id))).for("update").limit(1);
         if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Tarefa não encontrada." });
+        const contentJson = validateTaskContentJson(input.contentJson) ?? (input.description ? legacyDescriptionDocument(input.description) : null);
         const recurrenceRule = input.recurrenceRule
           ? existing.recurrenceRule
             ? { ...existing.recurrenceRule, ...input.recurrenceRule, occurrence: existing.recurrenceRule.occurrence ?? 1, anchorDay: existing.recurrenceRule.anchorDay ?? input.dueAt?.getUTCDate(), anchorMonth: existing.recurrenceRule.anchorMonth ?? input.dueAt?.getUTCMonth(), anchorDueAt: existing.recurrenceRule.anchorDueAt ?? input.dueAt?.toISOString() }
             : withInitialRecurrence(input).recurrenceRule
           : null;
         if (recurrenceRule && !input.dueAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Defina data e hora para configurar a recorrência." });
-        await tx.update(tasks).set({ title: input.title, description: input.description ?? null, contentJson: validateTaskContentJson(input.contentJson) ?? (input.description ? legacyDescriptionDocument(input.description) : null), dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null, financeTransactionId: input.financeTransactionId ?? null, recurrenceRule }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+        await tx.update(tasks).set({ title: input.title, description: input.description ?? null, contentJson, dueAt: input.dueAt ?? null, reminderMinutes: input.reminderMinutes, priority: input.priority, status: input.status, categoryId: input.categoryId ?? null, financeTransactionId: input.financeTransactionId ?? null, recurrenceRule }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+        await notifyTaskMentions(tx, { actorId: ctx.user.id, actorName: ctx.user.name, taskId: existing.id, userIds: newlyMentionedUserIds(contentJson, existing.contentJson) });
         if (existing.status !== "done" && input.status === "done" && recurrenceRule && input.dueAt) {
           const nextDueAt = nextRecurrenceDate(recurrenceRule, input.dueAt);
           if (nextDueAt) {

@@ -12,11 +12,13 @@ import Image from "@tiptap/extension-image";
 import Youtube from "@tiptap/extension-youtube";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
-import { Bold, CheckSquare, FileSpreadsheet, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Loader2, MoveDiagonal, Quote, Sparkles, Strikethrough, Youtube as YoutubeIcon } from "lucide-react";
+import { Bold, CheckSquare, FileSpreadsheet, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Loader2, MoveDiagonal, Quote, Sparkles, Strikethrough, UsersRound, Youtube as YoutubeIcon } from "lucide-react";
 import { Extension } from "@tiptap/core";
 import { MentionSpreadsheet } from "@/components/MentionSpreadsheet";
+import { MentionUser } from "@/components/MentionUser";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { findSpreadsheetMentionQuery, getSpreadsheetMentionRange, isValidSpreadsheetId } from "@/components/spreadsheetMentionUtils";
+import { trpc } from "@/lib/trpc";
 
 export type PendingTaskImage = { uploadId: string; file: File };
 
@@ -160,6 +162,7 @@ function TaskContentEditorContent({ value, onChange, pendingImages, onPendingIma
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
       MentionSpreadsheet,
+      MentionUser,
       TaskList,
       RichTaskItem,
       RichImage,
@@ -266,11 +269,23 @@ function TaskContentEditorContent({ value, onChange, pendingImages, onPendingIma
     { label: "Checklist", icon: CheckSquare, run: () => editor?.chain().focus().toggleTaskList().run() },
   ], [editor]);
   const matchingSpreadsheets = spreadsheets.filter(item => item.name.toLocaleLowerCase("pt-BR").includes((mentionQuery ?? "").trim().toLocaleLowerCase("pt-BR"))).slice(0, 8);
+  const searchQuery = (mentionQuery ?? "").trim();
+  const peopleSearch = trpc.user.search.useQuery({ query: searchQuery }, { enabled: mentionQuery !== null && searchQuery.length >= 2, staleTime: 15_000, retry: false });
   const insertSpreadsheetMention = (spreadsheet: { id: number; name: string }) => {
     if (!editor || mentionQuery === null || !isValidSpreadsheetId(spreadsheet.id)) return;
     const range = getSpreadsheetMentionRange(editor.state.selection.from, mentionQuery);
     editor.chain().focus().insertContentAt(range, [
       { type: "spreadsheetMention", attrs: { spreadsheetId: spreadsheet.id, name: spreadsheet.name } },
+      { type: "text", text: " " },
+    ]).run();
+    setMentionQuery(null);
+    setMentionMenuPosition(null);
+  };
+  const insertUserMention = (person: { id: number; name: string | null; email: string | null }) => {
+    if (!editor || mentionQuery === null || !Number.isSafeInteger(person.id) || person.id <= 0 || !person.email) return;
+    const range = getSpreadsheetMentionRange(editor.state.selection.from, mentionQuery);
+    editor.chain().focus().insertContentAt(range, [
+      { type: "userMention", attrs: { userId: person.id, name: person.name?.trim() || person.email, email: person.email } },
       { type: "text", text: " " },
     ]).run();
     setMentionQuery(null);
@@ -314,7 +329,17 @@ function TaskContentEditorContent({ value, onChange, pendingImages, onPendingIma
       <input ref={imageInput} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => chooseImage(event.currentTarget.files)}/>
     </div>
       <div translate="no" className="task-content-edit-area tiptap-editor-wrapper notranslate" onClick={() => editor.commands.focus()}><EditorContent editor={editor}/></div>
-    {mentionQuery !== null && mentionMenuPosition && createPortal(<div className="task-content-slash-menu spreadsheet-mention-menu" style={{ position: "fixed", top: mentionMenuPosition.top, left: mentionMenuPosition.left, zIndex: 80 }} role="listbox" aria-label="As suas planilhas">{matchingSpreadsheets.length ? matchingSpreadsheets.map(item => <button type="button" role="option" key={item.id} onMouseDown={event => event.preventDefault()} onClick={() => insertSpreadsheetMention(item)}><FileSpreadsheet size={15}/>{item.name}<span>Abrir após guardar</span></button>) : <span className="category-option-empty">{spreadsheets.length ? "Nenhuma planilha corresponde à busca." : "Ainda não tem planilhas para mencionar."}</span>}</div>, document.body)}
+    {mentionQuery !== null && mentionMenuPosition && createPortal(
+      <div className="task-content-slash-menu spreadsheet-mention-menu mention-suggestions-menu" style={{ position: "fixed", top: mentionMenuPosition.top, left: mentionMenuPosition.left, zIndex: 80 }} role="listbox" aria-label="Sugestões de menção">
+        <section role="group" aria-label="Planilhas">
+          <h4 className="mention-suggestion-heading">Planilhas</h4>
+          {matchingSpreadsheets.length ? matchingSpreadsheets.map(item => <button type="button" role="option" key={item.id} onMouseDown={event => event.preventDefault()} onClick={() => insertSpreadsheetMention(item)}><FileSpreadsheet size={15}/>{item.name}<span>Abrir após guardar</span></button>) : <p className="mention-suggestion-empty">{spreadsheets.length ? "Nenhuma planilha corresponde à busca." : "Ainda não tem planilhas para mencionar."}</p>}
+        </section>
+        <section role="group" aria-label="Pessoas">
+          <h4 className="mention-suggestion-heading">Pessoas</h4>
+          {searchQuery.length < 2 ? <p className="mention-suggestion-empty">Digite pelo menos 2 caracteres para pesquisar pessoas.</p> : peopleSearch.isLoading ? <p className="mention-suggestion-empty" role="status">Pesquisando pessoas…</p> : peopleSearch.isError ? <p className="mention-suggestion-empty" role="alert">Não foi possível carregar as pessoas.</p> : peopleSearch.data?.length ? peopleSearch.data.map(person => <button type="button" role="option" key={person.id} onMouseDown={event => event.preventDefault()} onClick={() => insertUserMention(person)}><UsersRound size={15}/><span className="mention-person-label"><strong>{person.name || person.email}</strong><small>{person.email}</small></span></button>) : <p className="mention-suggestion-empty">Nenhuma pessoa encontrada.</p>}
+        </section>
+      </div>, document.body)}
     <BubbleMenu editor={editor} tippyOptions={{ duration: 100 }}>
       <div className="task-content-bubble" role="toolbar" aria-label="Formatação rápida"><button type="button" aria-label="Negrito" onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={15}/></button><button type="button" aria-label="Itálico" onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={15}/></button><button type="button" aria-label="Adicionar ligação" onClick={() => { const href = window.prompt("Endereço da ligação"); if (href && /^https?:\/\//i.test(href)) editor.chain().focus().setLink({ href }).run(); }}><Link2 size={15}/></button></div>
     </BubbleMenu>

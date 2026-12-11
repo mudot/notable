@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 
-const allowedNodes = new Set(["doc", "paragraph", "text", "hardBreak", "heading", "bulletList", "orderedList", "listItem", "taskList", "taskItem", "blockquote", "codeBlock", "horizontalRule", "image", "youtube"]);
+const allowedNodes = new Set(["doc", "paragraph", "text", "hardBreak", "heading", "bulletList", "orderedList", "listItem", "taskList", "taskItem", "blockquote", "codeBlock", "horizontalRule", "image", "youtube", "spreadsheetMention", "userMention"]);
 const allowedMarks = new Set(["bold", "italic", "strike", "code", "link"]);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -20,6 +20,25 @@ export function validateTaskContentJson(input: unknown): JsonObject | null {
     if (typeof node.type !== "string" || !allowedNodes.has(node.type)) throw new TRPCError({ code: "BAD_REQUEST", message: "O conteúdo contém um bloco não suportado." });
     const result: JsonObject = { type: node.type };
     if (node.type === "doc" && depth !== 0) throw new TRPCError({ code: "BAD_REQUEST", message: "Documento Tiptap inválido." });
+    if (node.type === "userMention") {
+      const attrs = node.attrs as JsonObject | undefined;
+      const userId = attrs?.userId;
+      const name = attrs?.name;
+      const email = attrs?.email;
+      if (!Number.isSafeInteger(userId) || Number(userId) < 1 || typeof name !== "string" || !name.trim() || name.length > 160 || typeof email !== "string" || email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "A menção de pessoa não está num formato válido." });
+      }
+      result.attrs = { userId: Number(userId), name: name.trim(), email: email.toLowerCase() };
+    }
+    if (node.type === "spreadsheetMention") {
+      const attrs = node.attrs as JsonObject | undefined;
+      const spreadsheetId = attrs?.spreadsheetId;
+      const name = attrs?.name;
+      if (!Number.isSafeInteger(spreadsheetId) || Number(spreadsheetId) < 1 || typeof name !== "string" || name.length > 120) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "A menção de planilha não está num formato válido." });
+      }
+      result.attrs = { spreadsheetId: Number(spreadsheetId), name: name.trim() || "Planilha" };
+    }
     if (node.type === "text") {
       if (typeof node.text !== "string") throw new TRPCError({ code: "BAD_REQUEST", message: "Texto Tiptap inválido." });
       textSize += node.text.length;

@@ -127,6 +127,16 @@ export default function Home() {
     sessionStorage.removeItem("task-reminders-sent");
   }, [auth.user?.id]);
   useEffect(() => { setView(getRouteView()); }, [location]);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const requestedTaskId = Number(url.searchParams.get("taskId"));
+    if (!Number.isSafeInteger(requestedTaskId) || requestedTaskId < 1) return;
+    const mentionedTask = tasks.find(task => task.id === requestedTaskId);
+    if (!mentionedTask) return;
+    setEditing(mentionedTask);
+    url.searchParams.delete("taskId");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [tasks, location]);
   const submitAuth = async (event: React.FormEvent) => {
     event.preventDefault(); setAuthBusy(true); setAuthMessage("");
     try {
