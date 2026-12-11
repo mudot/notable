@@ -362,6 +362,15 @@ export const financeTransactions = pgTable("finance_transactions", {
 	createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerDateIdx: index("finance_transactions_user_date_idx").on(table.userId, table.date), ownerIdx: index("finance_transactions_user_id_idx").on(table.userId) }));
 
+export const spreadsheets = pgTable("spreadsheets", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 120 }).notNull(),
+  content: jsonb("content").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
+}, table => ({ ownerUpdatedIdx: index("spreadsheets_user_updated_idx").on(table.userId, table.updatedAt) }));
+
 export const developerApiKeys = pgTable("developer_api_keys", {
   id: serial("id").primaryKey(),
   userId: integer("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -449,7 +458,7 @@ export const scans = pgTable("scans", {
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, table => ({ ownerCreatedIdx: index("scans_user_created_idx").on(table.userId, table.createdAt) }));
 
-export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates), calendarConnections: many(googleCalendarConnections), calendarEvents: many(taskCalendarEvents), attachments: many(taskAttachments), financeTransactions: many(financeTransactions), ownedTeams: many(teams), teamMemberships: many(teamMembers), assignedTeamTasks: many(teamTasks, { relationName: "teamTaskAssignee" }), createdTeamTasks: many(teamTasks, { relationName: "teamTaskCreator" }), notifications: many(notifications), activityEntries: many(teamActivityLog), uploadedTeamAttachments: many(teamAttachments), teamTimeSessions: many(teamTimeSessions) }));
+export const usersRelations = relations(users, ({ many }) => ({ tasks: many(tasks), categories: many(categories), subtasks: many(subtasks), taskTemplates: many(taskTemplates), calendarConnections: many(googleCalendarConnections), calendarEvents: many(taskCalendarEvents), attachments: many(taskAttachments), financeTransactions: many(financeTransactions), spreadsheets: many(spreadsheets), ownedTeams: many(teams), teamMemberships: many(teamMembers), assignedTeamTasks: many(teamTasks, { relationName: "teamTaskAssignee" }), createdTeamTasks: many(teamTasks, { relationName: "teamTaskCreator" }), notifications: many(notifications), activityEntries: many(teamActivityLog), uploadedTeamAttachments: many(teamAttachments), teamTimeSessions: many(teamTimeSessions) }));
 export const teamsRelations = relations(teams, ({ one, many }) => ({ owner: one(users, { fields: [teams.ownerId], references: [users.id] }), members: many(teamMembers), extensions: many(teamExtensions), timeSessions: many(teamTimeSessions) }));
 export const teamMembersRelations = relations(teamMembers, ({ one }) => ({ team: one(teams, { fields: [teamMembers.teamId], references: [teams.id] }), user: one(users, { fields: [teamMembers.userId], references: [users.id] }) }));
 export const teamTasksRelations = relations(teamTasks, ({ one, many }) => ({ team: one(teams, { fields: [teamTasks.teamId], references: [teams.id] }), assignee: one(users, { fields: [teamTasks.assigneeId], references: [users.id], relationName: "teamTaskAssignee" }), creator: one(users, { fields: [teamTasks.createdById], references: [users.id], relationName: "teamTaskCreator" }), subtasks: many(teamSubtasks), attachments: many(teamAttachments), timeSessions: many(teamTimeSessions) }));
@@ -472,6 +481,7 @@ export const googleCalendarConnectionsRelations = relations(googleCalendarConnec
 export const taskCalendarEventsRelations = relations(taskCalendarEvents, ({ one }) => ({ user: one(users, { fields: [taskCalendarEvents.userId], references: [users.id] }), task: one(tasks, { fields: [taskCalendarEvents.taskId], references: [tasks.id] }) }));
 export const taskAttachmentsRelations = relations(taskAttachments, ({ one }) => ({ user: one(users, { fields: [taskAttachments.userId], references: [users.id] }), task: one(tasks, { fields: [taskAttachments.taskId], references: [tasks.id] }) }));
 export const financeTransactionsRelations = relations(financeTransactions, ({ one }) => ({ user: one(users, { fields: [financeTransactions.userId], references: [users.id] }) }));
+export const spreadsheetsRelations = relations(spreadsheets, ({ one }) => ({ user: one(users, { fields: [spreadsheets.userId], references: [users.id] }) }));
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;

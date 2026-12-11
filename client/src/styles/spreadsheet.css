@@ -1,0 +1,109 @@
+.spreadsheet-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.55rem;
+  min-width: 0;
+  padding-bottom: 2.5rem;
+}
+.spreadsheet-library-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  overflow: hidden;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border: 1px solid rgba(117, 101, 207, .16);
+  border-radius: 22px;
+  background: radial-gradient(ellipse at 80% 12%, rgba(255,255,255,.72), transparent 35%), linear-gradient(118deg, #f1efff 0%, #f8f6ff 54%, #eaf7f3 100%);
+  box-shadow: 0 14px 40px rgba(61, 57, 104, .07);
+}
+.spreadsheet-hero-icon, .spreadsheet-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
+  border-radius: 16px;
+  color: #6456c8;
+  background: rgba(255,255,255,.82);
+  box-shadow: 0 6px 18px rgba(74, 66, 153, .12);
+}
+.spreadsheet-hero-copy { flex: 1; min-width: 0; }
+.spreadsheet-hero-copy > span, .spreadsheet-library-heading .eyebrow { color: #786ec0; font-size: .67rem; font-weight: 750; letter-spacing: .13em; }
+.spreadsheet-hero-copy h2 { max-width: 680px; margin: .32rem 0 .42rem; color: #25243a; font-size: clamp(1.15rem, 2.4vw, 1.65rem); line-height: 1.2; letter-spacing: -.035em; }
+.spreadsheet-hero-copy p { max-width: 600px; margin: 0; color: #6d6a82; font-size: .9rem; line-height: 1.55; }
+.spreadsheet-create-button, .spreadsheet-save-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  min-height: 42px;
+  padding: .68rem 1rem;
+  border: 0;
+  border-radius: 999px;
+  color: white;
+  background: #6759c7;
+  box-shadow: 0 6px 16px rgba(73, 61, 164, .2);
+  font: inherit;
+  font-size: .84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform .16s ease, box-shadow .16s ease, background .16s ease;
+  white-space: nowrap;
+}
+.spreadsheet-create-button:hover, .spreadsheet-save-button:hover { transform: translateY(-1px); background: #5749b7; box-shadow: 0 9px 20px rgba(73, 61, 164, .24); }
+.spreadsheet-create-button:disabled, .spreadsheet-save-button:disabled { cursor: wait; opacity: .72; }
+.spreadsheet-library-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; }
+.spreadsheet-library-heading h3 { margin: .24rem 0 0; color: var(--foreground, #29283a); font-size: 1.18rem; letter-spacing: -.025em; }
+.spreadsheet-document-count { color: #858296; font-size: .78rem; }
+.spreadsheet-document-list { display: grid; gap: .68rem; }
+.spreadsheet-document-card { display: flex; align-items: center; gap: .6rem; padding: .75rem .95rem; border: 1px solid rgba(90, 84, 130, .12); border-radius: 15px; background: var(--card, #fff); box-shadow: 0 4px 14px rgba(37, 34, 68, .035); transition: border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
+.spreadsheet-document-card:hover { transform: translateY(-1px); border-color: rgba(103, 89, 199, .27); box-shadow: 0 9px 22px rgba(37, 34, 68, .07); }
+.spreadsheet-document-open { display: flex; align-items: center; gap: .85rem; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.spreadsheet-file-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto; border-radius: 12px; color: #408d73; background: #eaf7f1; }
+.spreadsheet-document-name { display: grid; gap: .24rem; min-width: 0; }
+.spreadsheet-document-name strong { overflow: hidden; color: var(--foreground, #29283a); font-size: .9rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.spreadsheet-document-name small { color: #8a879a; font-size: .73rem; }
+.spreadsheet-open-label { margin-left: auto; padding: .4rem .72rem; border-radius: 999px; color: #6558bf; background: #f3f1ff; font-size: .75rem; font-weight: 700; }
+.spreadsheet-delete-button, .spreadsheet-back-button { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 10px; color: #858296; background: transparent; cursor: pointer; }
+.spreadsheet-delete-button:hover { color: #bd4c5d; background: #fff0f1; }
+.spreadsheet-empty, .spreadsheet-library-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .8rem; min-height: 240px; padding: 2rem; border: 1px dashed rgba(94, 87, 143, .2); border-radius: 18px; color: #817d94; background: rgba(255,255,255,.45); text-align: center; }
+.spreadsheet-empty strong { color: var(--foreground, #29283a); font-size: .97rem; }
+.spreadsheet-empty p, .spreadsheet-library-state p { max-width: 390px; margin: 0; font-size: .83rem; line-height: 1.5; }
+.spreadsheet-empty-icon { width: 46px; height: 46px; color: #766bc6; }
+.spreadsheet-library-state { flex-direction: row; min-height: 160px; border-style: solid; }
+.spreadsheet-error { color: #a74754; }
+.spreadsheet-spinner { animation: spreadsheet-spin 1s linear infinite; }
+@keyframes spreadsheet-spin { to { transform: rotate(360deg); } }
+.spreadsheet-workspace { display: flex; flex-direction: column; gap: .7rem; min-height: 600px; height: min(76vh, 900px); }
+.spreadsheet-editor-toolbar { display: flex; align-items: center; gap: .65rem; min-height: 52px; padding: .45rem .65rem; border: 1px solid rgba(90, 84, 130, .13); border-radius: 14px; background: var(--card, #fff); }
+.spreadsheet-editor-toolbar .spreadsheet-file-icon { width: 34px; height: 34px; border-radius: 10px; }
+.spreadsheet-title-field { flex: 1; min-width: 0; }
+.spreadsheet-title-field input { width: min(100%, 440px); padding: .5rem .55rem; border: 1px solid transparent; border-radius: 8px; color: var(--foreground, #29283a); background: transparent; font: inherit; font-size: .92rem; font-weight: 700; }
+.spreadsheet-title-field input:focus { outline: none; border-color: rgba(103, 89, 199, .3); background: #faf9ff; }
+.spreadsheet-save-status { display: flex; align-items: center; gap: .35rem; min-width: 86px; color: #6b9a7f; font-size: .75rem; }
+.spreadsheet-save-button { min-height: 36px; padding: .52rem .85rem; }
+.spreadsheet-editor-shell { position: relative; flex: 1; min-height: 460px; overflow: hidden; border: 1px solid rgba(90, 84, 130, .14); border-radius: 14px; background: #fff; }
+.spreadsheet-univer-container { width: 100%; height: 100%; min-height: 460px; }
+.spreadsheet-editor-loading { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .75rem; color: #6d6985; background: rgba(250, 249, 255, .94); font-size: .85rem; }
+.spreadsheet-editor-alert { padding: .65rem .8rem; border-radius: 10px; color: #a74754; background: #fff0f1; font-size: .82rem; }
+.spreadsheet-editor-toolbar .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.dark .spreadsheet-library-hero { border-color: rgba(160, 144, 255, .19); background: radial-gradient(ellipse at 80% 12%, rgba(120,106,200,.15), transparent 35%), linear-gradient(118deg, #25243b 0%, #242337 55%, #1f332f 100%); }
+.dark .spreadsheet-hero-copy h2, .dark .spreadsheet-library-heading h3, .dark .spreadsheet-document-name strong, .dark .spreadsheet-empty strong { color: #f0eef8; }
+.dark .spreadsheet-hero-copy p { color: #bbb7cf; }
+.dark .spreadsheet-document-card, .dark .spreadsheet-editor-toolbar { border-color: rgba(255,255,255,.09); background: #201f2d; }
+.dark .spreadsheet-editor-shell { border-color: rgba(255,255,255,.09); }
+.dark .spreadsheet-title-field input { color: #f0eef8; }
+.dark .spreadsheet-title-field input:focus { background: #29273b; }
+.dark .spreadsheet-library-state, .dark .spreadsheet-empty { border-color: rgba(255,255,255,.14); background: rgba(32,31,45,.55); }
+@media (max-width: 680px) {
+  .spreadsheet-library-hero { align-items: flex-start; flex-wrap: wrap; border-radius: 17px; }
+  .spreadsheet-hero-copy { flex-basis: calc(100% - 70px); }
+  .spreadsheet-library-hero > .spreadsheet-create-button { width: 100%; }
+  .spreadsheet-document-count { font-size: .7rem; }
+  .spreadsheet-workspace { height: calc(100dvh - 190px); min-height: 500px; }
+  .spreadsheet-editor-toolbar { gap: .35rem; padding: .38rem; }
+  .spreadsheet-save-status { min-width: 0; font-size: 0; }
+  .spreadsheet-save-button { padding: .5rem .65rem; font-size: .76rem; }
+  .spreadsheet-univer-container, .spreadsheet-editor-shell { min-height: 420px; }
+}

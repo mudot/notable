@@ -4,7 +4,7 @@ import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ensureDefaultCategoriesForUser, getDb } from "./db";
-import { taskBoards, taskBoardColumns, categories, financeTransactions, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
+import { taskBoards, taskBoardColumns, categories, financeTransactions, spreadsheets, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
 import { deletePlugin, getPlugin, installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
 import { buildGoogleAuthorizationUrl, createOAuthState, createTaskIcs } from "./googleCalendar";
@@ -159,6 +159,46 @@ export const appRouter = router({
 			return { success: true as const };
 		}),
 	}),
+  spreadsheet: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await database();
+      return db.select({ id: spreadsheets.id, name: spreadsheets.name, createdAt: spreadsheets.createdAt, updatedAt: spreadsheets.updatedAt })
+        .from(spreadsheets).where(eq(spreadsheets.userId, ctx.user.id)).orderBy(desc(spreadsheets.updatedAt));
+    }),
+    create: protectedProcedure.input(z.object({ name: z.string().trim().min(1).max(120) })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      const [spreadsheet] = await db.insert(spreadsheets).values({ userId: ctx.user.id, name: input.name, content: {} })
+        .returning({ id: spreadsheets.id, name: spreadsheets.name, content: spreadsheets.content, createdAt: spreadsheets.createdAt, updatedAt: spreadsheets.updatedAt });
+      return spreadsheet;
+    }),
+    get: protectedProcedure.input(z.object({ id: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      const db = await database();
+      const [spreadsheet] = await db.select({ id: spreadsheets.id, name: spreadsheets.name, content: spreadsheets.content, createdAt: spreadsheets.createdAt, updatedAt: spreadsheets.updatedAt })
+        .from(spreadsheets).where(and(eq(spreadsheets.id, input.id), eq(spreadsheets.userId, ctx.user.id))).limit(1);
+      if (!spreadsheet) throw new TRPCError({ code: "NOT_FOUND", message: "Planilha não encontrada." });
+      return spreadsheet;
+    }),
+    save: protectedProcedure.input(z.object({
+      id: z.number().int().positive(),
+      name: z.string().trim().min(1).max(120).optional(),
+      content: z.record(z.string(), z.unknown()).refine(value => {
+        try { return JSON.stringify(value).length <= 1_000_000; } catch { return false; }
+      }, "O conteúdo da planilha excede o limite de 1 MB."),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      const [spreadsheet] = await db.update(spreadsheets).set({ content: input.content, ...(input.name === undefined ? {} : { name: input.name }), updatedAt: new Date() })
+        .where(and(eq(spreadsheets.id, input.id), eq(spreadsheets.userId, ctx.user.id)))
+        .returning({ id: spreadsheets.id, name: spreadsheets.name, content: spreadsheets.content, createdAt: spreadsheets.createdAt, updatedAt: spreadsheets.updatedAt });
+      if (!spreadsheet) throw new TRPCError({ code: "NOT_FOUND", message: "Planilha não encontrada." });
+      return spreadsheet;
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      const [deleted] = await db.delete(spreadsheets).where(and(eq(spreadsheets.id, input.id), eq(spreadsheets.userId, ctx.user.id))).returning({ id: spreadsheets.id });
+      if (!deleted) throw new TRPCError({ code: "NOT_FOUND", message: "Planilha não encontrada." });
+      return { success: true as const };
+    }),
+  }),
   assistant: router({
     chat: protectedProcedure.input(taskAssistantInput).mutation(({ ctx, input }) => chatWithTaskAssistant(ctx.user.id, input)),
   }),

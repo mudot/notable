@@ -28,6 +28,7 @@ type Category = Outputs["category"]["list"][number];
 type View = "today" | "tasks" | "categories" | "settings" | "overdue" | "week" | "priority" | "kanban" | "calendar" | "scanner" | "plugins" | "developer" | "finance" | "spreadsheet" | "admin" | "app";
 const ScannerPage = lazy(() => import("@/pages/ScannerPage"));
 const GroupsPage = lazy(() => import("@/pages/GroupsPage"));
+const SpreadsheetPage = lazy(() => import("@/pages/SpreadsheetPage"));
 const routeViews: View[] = ["today", "tasks", "categories", "settings", "overdue", "week", "priority", "kanban", "calendar", "scanner", "plugins", "developer", "finance", "spreadsheet", "admin", "app"];
 const pathViews: Record<string, View> = { "/": "today", "/today": "today", "/tasks": "tasks", "/categories": "categories", "/settings": "settings", "/overdue": "overdue", "/week": "week", "/priority": "priority", "/kanban": "kanban", "/calendar": "calendar", "/scanner": "scanner", "/plugins": "plugins", "/developer": "developer", "/apps/finance": "finance", "/apps/spreadsheet": "spreadsheet", "/admin/plugins": "admin" };
 function getRouteView(): View {
@@ -480,7 +481,7 @@ export default function Home() {
         {!isGroupsRoute && view === "admin" && currentUserQuery.data?.role === "admin" && <AdminPluginsPage />}
         {!isGroupsRoute && view === "admin" && currentUserQuery.data && currentUserQuery.data.role !== "admin" && <div className="marketplace-empty" role="alert">Você não tem permissão para acessar esta área.</div>}
         {!isGroupsRoute && view === "finance" && <FinancePage />}
-        {!isGroupsRoute && view === "spreadsheet" && <PluginPlaceholderPage pluginId="spreadsheet" pluginName="Planilhas" onBack={() => navTo("tasks")} />}
+        {!isGroupsRoute && view === "spreadsheet" && <Suspense fallback={<div className="loading-screen">Abrindo Planilhas…</div>}><SpreadsheetPage onExit={() => navTo("plugins")} /></Suspense>}
         {!isGroupsRoute && view === "app" && dynamicPluginId === "finance" && <FinancePage />}
         {!isGroupsRoute && view === "app" && dynamicPluginId && dynamicPluginId !== "finance" && <PluginRenderer pluginId={dynamicPluginId} onBack={() => navTo("plugins")} />}
         {!isGroupsRoute && view === "scanner" && <Suspense fallback={<div className="loading-screen">Abrindo Scanner…</div>}><ScannerPage /></Suspense>}
