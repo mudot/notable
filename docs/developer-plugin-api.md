@@ -29,3 +29,27 @@ Resposta de sucesso: HTTP `201`, com o identificador, status e visibilidade do p
 ## Consultar submissões
 
 `GET /api/v1/plugins/status` com o mesmo header retorna somente os plugins criados por aquela chave/desenvolvedor e seus estados (`pending`, `approved` ou `rejected`). Uma chave não pode consultar submissões de outra conta.
+
+## JavaScript SDK e integração com o app
+
+Plugins externos podem carregar o SDK hospedado em `https://notable-tasks.onrender.com/plugin-sdk.js`:
+
+```html
+<script src="https://notable-tasks.onrender.com/plugin-sdk.js"></script>
+<script>
+  const tasks = await NotableTasks.getTasks();
+  const created = await NotableTasks.createTask({
+    title: "Nova tarefa criada pelo plugin",
+    description: "Opcional",
+    priority: "medium",
+    status: "todo"
+  });
+  const user = await NotableTasks.getUser(); // { id, name }
+</script>
+```
+
+O SDK expõe `NotableTasks.getTasks()`, `NotableTasks.createTask(task)` e `NotableTasks.getUser()`. Todas retornam Promises; erros de permissão ou validação rejeitam a Promise. A criação usa as validações tRPC existentes (`title` obrigatório; campos opcionais incluem `description`, `dueAt`, `reminderMinutes`, `priority`, `status` e `categoryId`). `getTasks()` retorna tarefas visíveis para a conta autenticada, inclusive as compartilhadas com ela.
+
+Declare no manifesto somente as permissões necessárias: `read:tasks` autoriza listar tarefas e `write:tasks` autoriza criar tarefas. Sem o escopo correspondente, o app responde com erro de permissão. `getUser()` não exige escopo de tarefas. Por compatibilidade, também são reconhecidos os nomes legados `tasks:read` e `tasks:write`.
+
+A bridge usa `postMessage` com IDs de requisição/resposta. O app valida a origem HTTPS cadastrada e a janela do iframe, aplica as permissões do manifesto e retorna a resposta apenas à origem do plugin. Nenhum token de sessão é exposto ao plugin.
