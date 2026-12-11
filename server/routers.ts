@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { getDb } from "./db";
+import { ensureDefaultCategoriesForUser, getDb } from "./db";
 import { taskBoards, taskBoardColumns, categories, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
 import { installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
@@ -529,13 +529,7 @@ export const appRouter = router({
   category: router({
     list: protectedProcedure.query(async ({ ctx }) => {
       const db = await database();
-      const existing = await db.select().from(categories).where(eq(categories.userId, ctx.user.id)).orderBy(asc(categories.name));
-      if (existing.length) return existing;
-      await db.insert(categories).values([
-        { userId: ctx.user.id, name: "Pessoal", color: "#8B7CE8" },
-        { userId: ctx.user.id, name: "Trabalho", color: "#58A8A0" },
-        { userId: ctx.user.id, name: "Estudos", color: "#E9A54B" },
-      ]);
+      await ensureDefaultCategoriesForUser(ctx.user.id);
       return db.select().from(categories).where(eq(categories.userId, ctx.user.id)).orderBy(asc(categories.name));
     }),
     create: protectedProcedure.input(categoryFields).mutation(async ({ ctx, input }) => {

@@ -30,6 +30,7 @@ export type TaskDraft = {
 
 const emptyDraft = (): TaskDraft => ({ title: "", description: "", contentJson: legacyTextToTaskContent(""), dueAt: null, reminderMinutes: 15, priority: "medium", status: "todo", categoryId: null, checklist: [], recurrenceRule: null });
 const weekDays = [{ value: 1, label: "Seg" }, { value: 2, label: "Ter" }, { value: 3, label: "Qua" }, { value: 4, label: "Qui" }, { value: 5, label: "Sex" }, { value: 6, label: "Sáb" }, { value: 0, label: "Dom" }];
+const inlineCategoryColors = ["#3B82F6", "#8B7CE8", "#EAB308", "#22C55E", "#EF4444", "#F97316", "#EC4899"];
 const starterTemplates = [
   { key: "builtin:weekly", name: "Planejamento semanal", title: "Planejar a semana", description: "Organize os compromissos e escolha o que merece foco nesta semana.", priority: "medium" as const, categoryId: null, checklistItems: ["Revisar compromissos", "Definir três prioridades", "Reservar blocos de foco"] },
   { key: "builtin:study", name: "Sessão de estudos", title: "Sessão de estudos", description: "Avance em um tema por vez, com uma pausa no meio.", priority: "medium" as const, categoryId: null, checklistItems: ["Separar os materiais", "Estudar o conteúdo", "Revisar e anotar dúvidas"] },
@@ -60,6 +61,8 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
   const utils = trpc.useUtils();
   const [draft, setDraft] = useState<TaskDraft>(emptyDraft);
   const [pendingImages, setPendingImages] = useState<PendingTaskImage[]>([]);
+  const [categorySearch, setCategorySearch] = useState("");
+  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [attachmentUrls, setAttachmentUrls] = useState<Record<string, string>>({});
   const imageAttachments = trpc.attachment.list.useQuery({ taskId: task?.id ?? 0 }, { enabled: Boolean(task && !task.sharedByName) });
   const getImageUrl = trpc.attachment.getDownloadUrl.useMutation();
@@ -74,6 +77,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
   const improveContent = trpc.task.improveContent.useMutation();
   const saveTemplate = trpc.template.create.useMutation({ onSuccess: () => { void utils.template.list.invalidate(); setTemplateName(""); setShowTemplateName(false); toast.success("Modelo salvo para reutilizar."); }, onError: error => toast.error(error.message) });
   const deleteTemplate = trpc.template.delete.useMutation({ onSuccess: () => { void utils.template.list.invalidate(); toast.success("Modelo removido."); }, onError: error => toast.error(error.message) });
+  const createInlineCategory = trpc.category.create.useMutation({ onSuccess: async result => { setDraft(current => ({ ...current, categoryId: result.id })); setCategorySearch(""); setCategoryPickerOpen(false); await utils.category.list.invalidate(); toast.success("Categoria criada e selecionada."); }, onError: error => toast.error(error.message) });
 
   useEffect(() => {
     let active = true;
@@ -104,12 +108,22 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
       recurrenceRule: task.recurrenceRule ?? null,
     } : { ...emptyDraft(), categoryId: categories[0]?.id ?? null });
     setPendingImages([]); setSubtaskInput(""); setTemplateName(""); setShowTemplateName(false);
+    setCategorySearch(""); setCategoryPickerOpen(false);
   // Re-hydrate only when the dialog switches between tasks. Query refetches
   // replace the task object while editing and must not discard the local draft.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
 
   const update = <K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => setDraft(current => ({ ...current, [key]: value }));
+  const selectedCategory = categories.find(category => category.id === draft.categoryId);
+  const normalizedCategorySearch = categorySearch.trim().toLocaleLowerCase("pt-BR");
+  const matchingCategories = normalizedCategorySearch ? categories.filter(category => category.name.toLocaleLowerCase("pt-BR").includes(normalizedCategorySearch)) : categories;
+  const canCreateInlineCategory = Boolean(normalizedCategorySearch) && !categories.some(category => category.name.toLocaleLowerCase("pt-BR") === normalizedCategorySearch);
+  const createCategoryFromSearch = () => {
+    const name = categorySearch.trim();
+    if (!name || !canCreateInlineCategory || createInlineCategory.isPending) return;
+    createInlineCategory.mutate({ name, color: inlineCategoryColors[categories.length % inlineCategoryColors.length] });
+  };
   const addDraftSubtask = () => {
     const title = subtaskInput.trim();
     if (!title || task) return;
@@ -154,7 +168,7 @@ export default function TaskDialog({ task, categories, onClose, onSave, onDelete
         <div className="field-label task-content-field">Conteúdo da tarefa<TaskContentEditor value={draft.contentJson} pendingImages={pendingImages} onPendingImages={setPendingImages} attachmentUrls={attachmentUrls} onChange={(contentJson, plainText) => setDraft(current => ({ ...current, contentJson, description: plainText }))} onImprove={improveTaskContent} improving={improveContent.isPending}/></div>
         <div className="form-row"><label className="field-label"><span className="label-with-icon"><CalendarDays size={14}/> Data e hora</span><input type="datetime-local" value={toLocalInput(draft.dueAt)} onChange={event => update("dueAt", event.target.value ? new Date(event.target.value) : null)} /></label>
           <label className="field-label">Prioridade<select value={draft.priority} onChange={event => update("priority", event.target.value as TaskDraft["priority"])}><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label></div>
-        <div className="form-row"><label className="field-label">Categoria<select value={draft.categoryId ?? ""} onChange={event => update("categoryId", event.target.value ? Number(event.target.value) : null)}><option value="">Sem categoria</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+        <div className="form-row"><div className="field-label category-picker-field">Categoria<div className="category-picker"><input type="text" role="combobox" aria-label="Buscar categoria" aria-autocomplete="list" aria-expanded={categoryPickerOpen} aria-controls="task-category-options" autoComplete="off" placeholder="Buscar ou escolher…" value={categoryPickerOpen ? categorySearch : selectedCategory?.name ?? ""} onFocus={() => { if (!categoryPickerOpen) setCategorySearch(""); setCategoryPickerOpen(true); }} onChange={event => { setCategorySearch(event.target.value); setCategoryPickerOpen(true); }} onBlur={() => window.setTimeout(() => setCategoryPickerOpen(false), 100)} onKeyDown={event => { if (event.key === "Escape") { setCategoryPickerOpen(false); setCategorySearch(""); } else if (event.key === "Enter" && categoryPickerOpen) { event.preventDefault(); if (canCreateInlineCategory) createCategoryFromSearch(); else if (matchingCategories[0]) { update("categoryId", matchingCategories[0].id); setCategorySearch(""); setCategoryPickerOpen(false); } } }}/>{categoryPickerOpen && <div className="category-option-list" id="task-category-options" role="listbox"><button type="button" role="option" aria-selected={draft.categoryId === null} className="category-option" onMouseDown={event => event.preventDefault()} onClick={() => { update("categoryId", null); setCategorySearch(""); setCategoryPickerOpen(false); }}><span className="category-option-dot no-category-dot"/>Sem categoria</button>{matchingCategories.map(category => <button type="button" role="option" aria-selected={draft.categoryId === category.id} className="category-option" key={category.id} onMouseDown={event => event.preventDefault()} onClick={() => { update("categoryId", category.id); setCategorySearch(""); setCategoryPickerOpen(false); }}><span className="category-option-dot" style={{ backgroundColor: category.color }}/>{category.name}</button>)}{canCreateInlineCategory && <button type="button" className="category-option category-create-option" role="option" onMouseDown={event => event.preventDefault()} onClick={createCategoryFromSearch} disabled={createInlineCategory.isPending}><Plus size={14}/><span>{createInlineCategory.isPending ? "Criando categoria…" : <>Criar nova categoria “{categorySearch.trim()}”</>}</span></button>}{!matchingCategories.length && !canCreateInlineCategory && <span className="category-option-empty">Nenhuma categoria encontrada.</span>}</div>}</div></div>
           <label className="field-label">Status<select value={draft.status} onChange={event => update("status", event.target.value as TaskDraft["status"])}><option value="todo">A fazer</option><option value="in_progress">Em andamento</option><option value="done">Concluída</option></select></label></div>
         <label className="field-label">Lembrete<select value={draft.reminderMinutes ?? "none"} onChange={event => update("reminderMinutes", event.target.value === "none" ? null : Number(event.target.value))}><option value="none">Sem lembrete</option><option value={15}>15 minutos antes</option><option value={60}>1 hora antes</option><option value={1440}>1 dia antes</option><option value={10080}>1 semana antes</option></select></label>
 

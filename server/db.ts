@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, categories, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _client: ReturnType<typeof postgres> | null = null;
@@ -43,7 +43,30 @@ function createDb(connectionString: string) {
 
 let _db: ReturnType<typeof createDb> | null = null;
 let _testDbCloser: (() => Promise<void>) | null = null;
-export type TestDatabase = NonNullable<typeof _db>;
+export type TestDatabase = ReturnType<typeof createDb>;
+
+export const DEFAULT_CATEGORIES = [
+  { name: "Trabalho", color: "#3B82F6" },
+  { name: "Pessoal", color: "#8B7CE8" },
+  { name: "Estudos", color: "#EAB308" },
+  { name: "Saúde", color: "#22C55E" },
+  { name: "Finanças", color: "#EF4444" },
+  { name: "Ideias", color: "#F97316" },
+  { name: "Compras", color: "#EC4899" },
+] as const;
+
+async function seedMissingDefaultCategories(db: TestDatabase, userId: number) {
+  const existing = await db.select({ name: categories.name }).from(categories).where(eq(categories.userId, userId));
+  const existingNames = new Set(existing.map(category => category.name));
+  const missing = DEFAULT_CATEGORIES.filter(category => !existingNames.has(category.name));
+  if (missing.length) await db.insert(categories).values(missing.map(category => ({ ...category, userId })));
+}
+
+export async function ensureDefaultCategoriesForUser(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available while ensuring default categories");
+  await seedMissingDefaultCategories(db, userId);
+}
 
 // Lazily create the Drizzle instance so local tooling can run without a DB.
 export async function getDb() {
@@ -143,10 +166,14 @@ export async function upsertUser(user: InsertUser): Promise<void> {
       updateSet.lastSignedIn = new Date();
     }
 
-    await db.insert(users).values(values).onConflictDoUpdate({
-      target: users.openId,
-      set: updateSet,
-    });
+    const inserted = await db.insert(users).values(values)
+      .onConflictDoNothing({ target: users.openId })
+      .returning({ id: users.id });
+    if (inserted.length) {
+      await seedMissingDefaultCategories(db, inserted[0].id);
+    } else {
+      await db.update(users).set(updateSet).where(eq(users.openId, user.openId));
+    }
   } catch (error) {
     console.error("[Database] Failed to upsert user", databaseErrorDetails(error));
     throw error;
