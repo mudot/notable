@@ -5,3 +5,9 @@
 A página `SpreadsheetPage` apresenta os documentos do utilizador e usa rotas tRPC para listar, criar, obter, guardar e eliminar planilhas. O modelo `spreadsheets` armazena `userId`, nome, snapshot JSONB e timestamps; todas as queries e mutations incluem o proprietário autenticado. A migration é aditiva e os testes funcionais usam PGlite, sem escrita em qualquer base de dados partilhada.
 
 A página e o editor Univer ficam em módulos separados. O editor é aberto com `React.lazy` e o pacote SDK (`@univerjs/presets` mais `@univerjs/preset-sheets-core`) só é importado quando um documento é aberto. O snapshot obtido pelo Facade API (`workbook.save()`) é enviado pelo botão Guardar e restaurado com `createWorkbook(snapshot)`. O restante app não carrega o bundle do editor até essa interação.
+
+## Plugin Ociosidade
+
+O pacote React/Vite vive separadamente em `plugins/ociosity/` e comunica-se com o backend autenticado pelo SDK público e pela bridge do `PluginRenderer`. O formulário envia apenas o XLSX. `ociosityService` lê o período no cabeçalho, processa uploads diários e guarda original/processado em bucket privado usando caminhos por utilizador; o histórico guarda o `userId`, a data e as chaves dos objetos.
+
+Quando o cabeçalho indica um intervalo, o serviço seleciona os relatórios diários do mesmo `userId` para cada dia, usa a revisão mais recente se houver reenvio e verifica se a sequência mensal está completa. Com todos os dias presentes, o primeiro workbook fornece cabeçalho e layout, as linhas da coluna C em diante são concatenadas cronologicamente, as colunas auxiliares são preservadas e as fórmulas de subtotais/totais são aplicadas uma única vez no fim. As descargas usam URLs assinadas de curta duração; nenhum acesso ao bucket é exposto diretamente ao iframe.

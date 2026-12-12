@@ -43,18 +43,11 @@
     getUser: function () { return request("GET_USER"); },
     getOciosityReports: function () { return request("GET_OCIOSITY_REPORTS"); },
     downloadOciosityReport: function (reportId) { return request("DOWNLOAD_OCIOSITY_REPORT", { reportId: reportId }); },
-    processOciosityReport: function (file, options) {
+    processOciosityReport: function (file) {
       if (!(file instanceof File)) return Promise.reject(new Error("Selecione um ficheiro XLSX."));
       if (file.size > 20 * 1024 * 1024) return Promise.reject(new Error("O ficheiro pode ter no máximo 20 MB."));
-      options = options || {};
       return file.arrayBuffer().then(function (buffer) {
-        return request("PROCESS_OCIOSITY_REPORT", {
-          buffer: buffer,
-          fileName: file.name,
-          type: options.type,
-          periodStart: options.periodStart,
-          periodEnd: options.periodEnd
-        });
+        return request("PROCESS_OCIOSITY_REPORT", { buffer: buffer, fileName: file.name });
       });
     }
   });

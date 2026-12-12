@@ -1,6 +1,6 @@
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import ExcelJS from "exceljs";
-import { and, desc, eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createClient } from "@supabase/supabase-js";
 import { ociosityReports } from "../drizzle/schema";
@@ -8,7 +8,17 @@ import { getDb } from "./db";
 
 export const MAX_OCIOSITY_FILE_BYTES = 20 * 1024 * 1024;
 const SIGNED_URL_TTL_SECONDS = 300;
+const DATA_START_ROW = 10;
 const TOTAL_COLUMNS = [8, 9, 12, 13, 14, 15] as const;
+const BR_DATE_PATTERN = /\b(\d{2})\/(\d{2})\/(\d{4})\b/g;
+
+export type OciosityReportPeriod = {
+  type: "daily" | "compiled";
+  periodStart: string;
+  periodEnd: string;
+};
+
+type DailyWorkbookFile = { periodStart: string; buffer: Buffer };
 
 function storage() {
   const url = process.env.SUPABASE_URL?.trim();
@@ -24,46 +34,232 @@ async function db() {
   return value;
 }
 
+async function loadWorkbook(buffer: Buffer): Promise<ExcelJS.Workbook> {
+  const workbook = new ExcelJS.Workbook();
+  try {
+    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  } catch {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "O ficheiro não é um Excel XLSX válido." });
+  }
+  if (!workbook.worksheets.length) throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém uma folha de cálculo." });
+  return workbook;
+}
+
+function reportSheet(workbook: ExcelJS.Workbook): ExcelJS.Worksheet {
+  const sheet = workbook.getWorksheet("OciosidadeReport") ?? workbook.worksheets[0];
+  if (!sheet) throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém uma folha de cálculo." });
+  return sheet;
+}
+
+function headerCellText(cell: ExcelJS.Cell): string {
+  const value = cell.value;
+  if (value instanceof Date) {
+    const date = value.toISOString().slice(0, 10).split("-");
+    return `${date[2]}/${date[1]}/${date[0]}`;
+  }
+  if (value && typeof value === "object" && "richText" in value && Array.isArray(value.richText)) {
+    return value.richText.map(part => part.text).join("");
+  }
+  return cell.text?.trim() || (typeof value === "string" ? value.trim() : "");
+}
+
+function headerRowText(sheet: ExcelJS.Worksheet, rowNumber: number): string {
+  const values: string[] = [];
+  for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
+    const text = headerCellText(sheet.getCell(rowNumber, column));
+    if (text) values.push(text);
+  }
+  return values.join(" ");
+}
+
+function parseBrazilianDates(text: string): string[] {
+  const periodMarker = /per[ií]odo\s*:?/i.exec(text);
+  const periodText = periodMarker ? text.slice(periodMarker.index + periodMarker[0].length) : text;
+  const dates: string[] = [];
+  for (const match of periodText.matchAll(BR_DATE_PATTERN)) {
+    const [, dayText, monthText, yearText] = match;
+    const day = Number(dayText);
+    const month = Number(monthText);
+    const year = Number(yearText);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    const iso = parsed.toISOString().slice(0, 10);
+    if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "A data encontrada no cabeçalho do Excel é inválida." });
+    }
+    dates.push(iso);
+  }
+  return dates;
+}
+
+export async function extractOciosityReportPeriod(buffer: Buffer): Promise<OciosityReportPeriod> {
+  const workbook = await loadWorkbook(buffer);
+  const sheet = reportSheet(workbook);
+  const candidates = [
+    headerRowText(sheet, 5),
+    headerCellText(sheet.getCell(5, 6)),
+    headerRowText(sheet, 4),
+    headerRowText(sheet, 6),
+    [4, 5, 6, 7].map(row => headerRowText(sheet, row)).join(" "),
+  ].filter(Boolean);
+  const periodText = candidates.find(text => /per[ií]odo/i.test(text) && parseBrazilianDates(text).length > 0);
+  const rangeText = candidates.find(text => parseBrazilianDates(text).length > 1);
+  const selectedText = periodText ?? rangeText ?? candidates.find(text => parseBrazilianDates(text).length > 0);
+  if (!selectedText) throw new TRPCError({ code: "BAD_REQUEST", message: "Não foi possível encontrar a data do relatório no cabeçalho do Excel. Verifique a linha 4 ou o período na linha 5." });
+
+  const dates = parseBrazilianDates(selectedText);
+  if (dates.length > 1 && dates[0] !== dates[1]) {
+    if (dates[0] > dates[1]) throw new TRPCError({ code: "BAD_REQUEST", message: "O período no cabeçalho do Excel está invertido." });
+    return { type: "compiled", periodStart: dates[0], periodEnd: dates[1] };
+  }
+  if (/\bà\b/i.test(selectedText) && dates.length < 2) throw new TRPCError({ code: "BAD_REQUEST", message: "O período do relatório compilado está incompleto no cabeçalho do Excel." });
+  return { type: "daily", periodStart: dates[0], periodEnd: dates[0] };
+}
+
 export function findLastDataRow(sheet: ExcelJS.Worksheet): number {
-  let lastRow = 9;
-  for (let rowNumber = 10; rowNumber <= sheet.rowCount; rowNumber++) {
-    const value = sheet.getCell(rowNumber, 3).value;
+  let lastRow = DATA_START_ROW - 1;
+  for (let rowNumber = DATA_START_ROW; rowNumber <= sheet.rowCount; rowNumber++) {
+    const dataCell = sheet.getCell(rowNumber, 3);
+    if (dataCell.isMerged && dataCell.master.address !== dataCell.address) continue;
+    const value = dataCell.value;
     if (value !== null && value !== undefined && String(value).trim() !== "") lastRow = rowNumber;
   }
-  if (lastRow < 10) throw new TRPCError({ code: "BAD_REQUEST", message: "Não foram encontrados dados na coluna C a partir da linha 10." });
+  if (lastRow < DATA_START_ROW) throw new TRPCError({ code: "BAD_REQUEST", message: "Não foram encontrados dados na coluna C a partir da linha 10." });
   return lastRow;
 }
 
-export async function processOciosityWorkbook(input: Buffer): Promise<{ buffer: Buffer; lastDataRow: number; sumRow: number; totalRow: number }> {
-  const workbook = new ExcelJS.Workbook();
-  try { await workbook.xlsx.load(input as unknown as ArrayBuffer); }
-  catch { throw new TRPCError({ code: "BAD_REQUEST", message: "O ficheiro não é um Excel XLSX válido." }); }
-  const sheet = workbook.getWorksheet("OciosidadeReport") ?? workbook.worksheets[0];
-  if (!sheet) throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém uma folha de cálculo." });
-  const lastDataRow = findLastDataRow(sheet);
+function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number) {
   const sumRow = lastDataRow + 3;
   const totalRow = lastDataRow + 4;
   for (const column of TOTAL_COLUMNS) {
     const letter = sheet.getColumn(column).letter;
-    sheet.getCell(sumRow, column).value = { formula: `SUM(${letter}10:${letter}${lastDataRow})` };
+    sheet.getCell(sumRow, column).value = { formula: `SUM(${letter}${DATA_START_ROW}:${letter}${lastDataRow})` };
   }
   sheet.getCell(totalRow, 8).value = { formula: `SUM(H${sumRow}:L${sumRow})` };
   sheet.getCell(totalRow, 13).value = { formula: `SUM(M${sumRow}:O${sumRow})` };
-  const arrayBuffer = await workbook.xlsx.writeBuffer();
-  return { buffer: Buffer.from(arrayBuffer), lastDataRow, sumRow, totalRow };
+  return { lastDataRow, sumRow, totalRow };
 }
 
-function parsePeriod(value: string, label: string): string {
-  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00.000Z`) : null;
-  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: `A data ${label} é inválida.` });
+export async function processOciosityWorkbook(input: Buffer): Promise<{ buffer: Buffer; lastDataRow: number; sumRow: number; totalRow: number }> {
+  const workbook = await loadWorkbook(input);
+  const sheet = reportSheet(workbook);
+  const result = writeTotals(sheet, findLastDataRow(sheet));
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return { buffer: Buffer.from(arrayBuffer), ...result };
+}
+
+export function findMissingOciosityDates(periodStart: string, periodEnd: string, availableDates: Iterable<string>): string[] {
+  const start = new Date(`${periodStart}T00:00:00.000Z`);
+  const end = new Date(`${periodEnd}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(periodStart) || !/^\d{4}-\d{2}-\d{2}$/.test(periodEnd)
+    || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())
+    || start.toISOString().slice(0, 10) !== periodStart || end.toISOString().slice(0, 10) !== periodEnd || periodStart > periodEnd) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "O intervalo de datas do relatório compilado é inválido." });
   }
-  return value;
+  const available = new Set(availableDates);
+  const missing: string[] = [];
+  for (let day = start; day <= end; day = new Date(day.getTime() + 24 * 60 * 60 * 1000)) {
+    const iso = day.toISOString().slice(0, 10);
+    if (!available.has(iso)) missing.push(iso);
+  }
+  return missing;
 }
 
 function formatDate(value: string) {
   const [year, month, day] = value.split("-");
   return `${day}.${month}.${year}`;
+}
+
+function formatBrazilianDate(value: string) {
+  const [year, month, day] = value.split("-");
+  return `${day}/${month}/${year}`;
+}
+
+function formatMissingDates(dates: string[]) {
+  return dates.map(value => {
+    const [, month, day] = value.split("-");
+    return `${day}/${month}`;
+  }).join(", ");
+}
+
+function cloneValue<T>(value: T): T {
+  if (value instanceof Date) return new Date(value.getTime()) as T;
+  if (Array.isArray(value)) return value.map(item => cloneValue(item)) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cloneValue(item)])) as T;
+  }
+  return value;
+}
+
+function updateCompilationHeader(sheet: ExcelJS.Worksheet, periodStart: string, periodEnd: string) {
+  for (let row = 4; row <= 6; row++) {
+    for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
+      const cell = sheet.getCell(row, column);
+      const text = headerCellText(cell);
+      if (!/per[ií]odo/i.test(text)) continue;
+      const replacements = [formatBrazilianDate(periodStart), formatBrazilianDate(periodEnd)];
+      let count = 0;
+      const updated = text.replace(BR_DATE_PATTERN, () => replacements[Math.min(count++, 1)]);
+      cell.value = count > 1 ? updated : `${updated} à ${replacements[1]}`;
+      return;
+    }
+  }
+}
+
+export async function buildCompiledOciosityWorkbook(
+  periodStart: string,
+  periodEnd: string,
+  dailyFiles: DailyWorkbookFile[],
+): Promise<{ buffer: Buffer; lastDataRow: number; sumRow: number; totalRow: number }> {
+  const missing = findMissingOciosityDates(periodStart, periodEnd, dailyFiles.map(file => file.periodStart));
+  if (missing.length) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: `Faltam os relatórios diários dos dias ${formatMissingDates(missing)}. Envie-os antes de gerar o compilado.` });
+  }
+
+  const filesByDate = new Map<string, DailyWorkbookFile>();
+  for (const file of dailyFiles) if (!filesByDate.has(file.periodStart)) filesByDate.set(file.periodStart, file);
+  const orderedDates: string[] = [];
+  for (let day = new Date(`${periodStart}T00:00:00.000Z`), end = new Date(`${periodEnd}T00:00:00.000Z`); day <= end; day = new Date(day.getTime() + 24 * 60 * 60 * 1000)) {
+    orderedDates.push(day.toISOString().slice(0, 10));
+  }
+
+  const firstFile = filesByDate.get(orderedDates[0]);
+  if (!firstFile) throw new TRPCError({ code: "BAD_REQUEST", message: "Não há relatório diário para o primeiro dia do período compilado." });
+  const firstWorkbook = await loadWorkbook(firstFile.buffer);
+  const firstSheet = reportSheet(firstWorkbook);
+  const firstLastDataRow = findLastDataRow(firstSheet);
+  const rowsToInsert: Array<{ values: unknown[]; sourceRow: ExcelJS.Row }> = [];
+
+  for (const date of orderedDates.slice(1)) {
+    const dailyFile = filesByDate.get(date);
+    if (!dailyFile) continue;
+    const dailyWorkbook = await loadWorkbook(dailyFile.buffer);
+    const dailySheet = reportSheet(dailyWorkbook);
+    const lastRow = findLastDataRow(dailySheet);
+    const columnCount = Math.max(firstSheet.columnCount, dailySheet.columnCount, 19);
+    for (let rowNumber = DATA_START_ROW; rowNumber <= lastRow; rowNumber++) {
+      const sourceRow = dailySheet.getRow(rowNumber);
+      const values = Array.from({ length: columnCount }, (_, column) => cloneValue(sourceRow.getCell(column + 1).value));
+      rowsToInsert.push({ values, sourceRow });
+    }
+  }
+
+  if (rowsToInsert.length) {
+    const insertAt = firstLastDataRow + 1;
+    firstSheet.spliceRows(insertAt, 0, ...rowsToInsert.map(row => row.values));
+    rowsToInsert.forEach(({ sourceRow }, index) => {
+      const destinationRow = firstSheet.getRow(insertAt + index);
+      destinationRow.height = sourceRow.height;
+      sourceRow.eachCell({ includeEmpty: true }, (sourceCell, column) => {
+        destinationRow.getCell(column).style = cloneValue(sourceCell.style);
+      });
+    });
+  }
+
+  const lastDataRow = firstLastDataRow + rowsToInsert.length;
+  updateCompilationHeader(firstSheet, periodStart, periodEnd);
+  const totals = writeTotals(firstSheet, lastDataRow);
+  const arrayBuffer = await firstWorkbook.xlsx.writeBuffer();
+  return { buffer: Buffer.from(arrayBuffer), ...totals };
 }
 
 export function makeOciosityFilename(type: "daily" | "compiled", periodStart: string, periodEnd: string) {
@@ -72,31 +268,73 @@ export function makeOciosityFilename(type: "daily" | "compiled", periodStart: st
     : `Relatório de Ociosidade - ${formatDate(periodStart)} à ${formatDate(periodEnd)}.xlsx`;
 }
 
+function enumeratePeriod(periodStart: string, periodEnd: string): string[] {
+  const result: string[] = [];
+  for (let day = new Date(`${periodStart}T00:00:00.000Z`), end = new Date(`${periodEnd}T00:00:00.000Z`); day <= end; day = new Date(day.getTime() + 24 * 60 * 60 * 1000)) {
+    result.push(day.toISOString().slice(0, 10));
+  }
+  return result;
+}
+
 export const ociosityService = {
-  async processReport(userId: number, input: { buffer: Buffer; type: "daily" | "compiled"; periodStart: string; periodEnd: string }) {
-    const periodStart = parsePeriod(input.periodStart, "inicial");
-    const periodEnd = parsePeriod(input.periodEnd, "final");
-    if (periodStart > periodEnd) throw new TRPCError({ code: "BAD_REQUEST", message: "A data inicial não pode ser posterior à data final." });
-    if (input.type === "daily" && periodStart !== periodEnd) throw new TRPCError({ code: "BAD_REQUEST", message: "Um relatório diário deve ter a mesma data inicial e final." });
+  async processReport(userId: number, input: { buffer: Buffer }) {
     if (!input.buffer.length || input.buffer.length > MAX_OCIOSITY_FILE_BYTES) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "O ficheiro deve ter entre 1 byte e 20 MB." });
-    const processed = await processOciosityWorkbook(input.buffer);
-    const filename = makeOciosityFilename(input.type, periodStart, periodEnd);
+    const detected = await extractOciosityReportPeriod(input.buffer);
+    let type = detected.type;
+    let periodStart = detected.periodStart;
+    const periodEnd = detected.periodEnd;
+    let processed: { buffer: Buffer; lastDataRow: number; sumRow: number; totalRow: number };
+    const store = storage();
+
+    if (type === "daily") {
+      processed = await processOciosityWorkbook(input.buffer);
+    } else {
+      periodStart = `${detected.periodStart.slice(0, 7)}-01`;
+      if (periodEnd.slice(0, 7) !== periodStart.slice(0, 7)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "O relatório compilado deve abranger apenas um mês e terminar no mesmo mês iniciado pelo período do cabeçalho." });
+      }
+      const database = await db();
+      const rows = await database.select({ periodStart: ociosityReports.periodStart, processedFileUrl: ociosityReports.processedFileUrl, createdAt: ociosityReports.createdAt })
+        .from(ociosityReports)
+        .where(and(eq(ociosityReports.userId, userId), eq(ociosityReports.type, "daily"), gte(ociosityReports.periodStart, periodStart), lte(ociosityReports.periodStart, periodEnd)))
+        .orderBy(desc(ociosityReports.createdAt))
+        .limit(1000);
+      const latestByDate = new Map<string, typeof rows[number]>();
+      for (const row of rows) if (!latestByDate.has(row.periodStart)) latestByDate.set(row.periodStart, row);
+      const requiredDates = enumeratePeriod(periodStart, periodEnd);
+      const missing = findMissingOciosityDates(periodStart, periodEnd, latestByDate.keys());
+      if (missing.length) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `Faltam os relatórios diários dos dias ${formatMissingDates(missing)}. Envie-os antes de gerar o compilado.` });
+      }
+      const dailyFiles: DailyWorkbookFile[] = [];
+      for (const date of requiredDates) {
+        const report = latestByDate.get(date);
+        if (!report) continue;
+        const { data, error } = await store.download(report.processedFileUrl);
+        if (error || !data) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Não foi possível carregar o relatório diário de ${formatMissingDates([date])}.` });
+        dailyFiles.push({ periodStart: date, buffer: Buffer.from(await data.arrayBuffer()) });
+      }
+      processed = await buildCompiledOciosityWorkbook(periodStart, periodEnd, dailyFiles);
+    }
+
+    const filename = makeOciosityFilename(type, periodStart, periodEnd);
     const id = randomUUID();
     const rawPath = `${userId}/ociosity/${id}/original.xlsx`;
     const processedPath = `${userId}/ociosity/${id}/${filename}`;
-    const store = storage();
-    const rawUpload = await store.upload(rawPath, input.buffer, { contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", upsert: false });
+    const contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const rawUpload = await store.upload(rawPath, input.buffer, { contentType, upsert: false });
     if (rawUpload.error) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar o ficheiro original." });
-    const processedUpload = await store.upload(processedPath, processed.buffer, { contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", upsert: false });
+    const processedUpload = await store.upload(processedPath, processed.buffer, { contentType, upsert: false });
     if (processedUpload.error) {
       await store.remove([rawPath]);
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar o relatório processado." });
     }
+
     try {
-      const database = await db();
-      const [report] = await database.insert(ociosityReports).values({ id, userId, filename, type: input.type, rawFileUrl: rawPath, processedFileUrl: processedPath, periodStart, periodEnd }).returning();
       const signed = await store.createSignedUrl(processedPath, SIGNED_URL_TTL_SECONDS, { download: filename });
       if (signed.error || !signed.data?.signedUrl) throw new Error("Falha ao gerar ligação de download");
+      const database = await db();
+      const [report] = await database.insert(ociosityReports).values({ id, userId, filename, type, rawFileUrl: rawPath, processedFileUrl: processedPath, periodStart, periodEnd }).returning();
       return { ...report, downloadUrl: signed.data.signedUrl, lastDataRow: processed.lastDataRow };
     } catch (error) {
       await store.remove([rawPath, processedPath]);

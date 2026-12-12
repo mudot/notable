@@ -6,7 +6,7 @@ import { sdk } from "./_core/sdk";
 import { ENV } from "./_core/env";
 import { MAX_OCIOSITY_FILE_BYTES, ociosityService } from "./ociosityService";
 
-const receiveWorkbook = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_OCIOSITY_FILE_BYTES, files: 1, fields: 4, parts: 5 } });
+const receiveWorkbook = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_OCIOSITY_FILE_BYTES, files: 1, fields: 0, parts: 1 } });
 
 const authenticate: RequestHandler = (req, res, next) => {
   if (!ENV.supabaseUrl || !ENV.supabaseAnonKey) { res.status(503).json({ error: "Autenticação não está configurada no servidor." }); return; }
@@ -30,11 +30,7 @@ const process: RequestHandler = (req, res) => {
     if (!file || !file.originalname.toLowerCase().endsWith(".xlsx") || file.buffer.length < 4 || file.buffer[0] !== 0x50 || file.buffer[1] !== 0x4b) {
       res.status(400).json({ error: "Selecione um ficheiro XLSX válido." }); return;
     }
-    const type = req.body?.type;
-    if (type !== "daily" && type !== "compiled") { res.status(400).json({ error: "Indique se o relatório é diário ou compilado." }); return; }
-    const periodStart = typeof req.body?.periodStart === "string" ? req.body.periodStart : "";
-    const periodEnd = typeof req.body?.periodEnd === "string" ? req.body.periodEnd : "";
-    const result = await ociosityService.processReport(user.id, { buffer: file.buffer, type, periodStart, periodEnd });
+    const result = await ociosityService.processReport(user.id, { buffer: file.buffer });
     res.status(201).json(result);
   })().catch(error => {
     const status = error instanceof TRPCError ? (error.code === "BAD_REQUEST" ? 400 : error.code === "PAYLOAD_TOO_LARGE" ? 413 : error.code === "PRECONDITION_FAILED" || error.code === "SERVICE_UNAVAILABLE" ? 503 : 500) : 500;
