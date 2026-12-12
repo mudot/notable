@@ -91,9 +91,57 @@ function parseBrazilianDates(text: string): string[] {
   return dates;
 }
 
-export async function extractOciosityReportPeriod(buffer: Buffer): Promise<OciosityReportPeriod> {
-  const workbook = await loadWorkbook(buffer);
-  const sheet = reportSheet(workbook);
+function toIsoDate(year: number, month: number, day: number): string | null {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date.toISOString().slice(0, 10);
+}
+
+function readExcelDate(cell: ExcelJS.Cell, date1904: boolean): string | null {
+  const value = cell.value;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return toIsoDate(value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate());
+  }
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100000) {
+    const base = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+    const date = new Date(base + Math.floor(value) * 24 * 60 * 60 * 1000);
+    return date.toISOString().slice(0, 10);
+  }
+  const text = typeof value === "string" ? value.trim() : cell.text?.trim() ?? "";
+  const isoMatch = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
+  if (isoMatch) return toIsoDate(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
+  const brMatch = /\b(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b/.exec(text);
+  if (brMatch) return toIsoDate(Number(brMatch[3]), Number(brMatch[2]), Number(brMatch[1]));
+  return null;
+}
+
+function scanLastDataRow(sheet: ExcelJS.Worksheet): number | null {
+  let lastRow = DATA_START_ROW - 1;
+  for (let rowNumber = DATA_START_ROW; rowNumber <= sheet.rowCount; rowNumber++) {
+    const cell = sheet.getCell(rowNumber, 2);
+    if (cell.isMerged && cell.master.address !== cell.address) break;
+    const value = cell.value;
+    if (value === null || value === undefined || String(value).trim() === "") break;
+    lastRow = rowNumber;
+  }
+  return lastRow >= DATA_START_ROW ? lastRow : null;
+}
+
+function extractDataPeriod(sheet: ExcelJS.Worksheet, date1904: boolean): OciosityReportPeriod | null {
+  const lastRow = scanLastDataRow(sheet);
+  if (lastRow === null) return null;
+  const dates = new Set<string>();
+  for (let rowNumber = DATA_START_ROW; rowNumber <= lastRow; rowNumber++) {
+    const cell = sheet.getCell(rowNumber, 2);
+    const date = readExcelDate(cell, date1904);
+    if (!date) throw new TRPCError({ code: "BAD_REQUEST", message: `A data na coluna B, linha ${rowNumber}, é inválida.` });
+    dates.add(date);
+  }
+  const orderedDates = [...dates].sort();
+  return { type: orderedDates.length > 1 ? "compiled" : "daily", periodStart: orderedDates[0], periodEnd: orderedDates[orderedDates.length - 1] };
+}
+
+function extractHeaderPeriod(sheet: ExcelJS.Worksheet): OciosityReportPeriod | null {
   const candidates = [
     headerRowText(sheet, 5),
     headerCellText(sheet.getCell(5, 6)),
@@ -104,7 +152,7 @@ export async function extractOciosityReportPeriod(buffer: Buffer): Promise<Ocios
   const periodText = candidates.find(text => /per[ií]odo/i.test(text) && parseBrazilianDates(text).length > 0);
   const rangeText = candidates.find(text => parseBrazilianDates(text).length > 1);
   const selectedText = periodText ?? rangeText ?? candidates.find(text => parseBrazilianDates(text).length > 0);
-  if (!selectedText) throw new TRPCError({ code: "BAD_REQUEST", message: "Não foi possível encontrar a data do relatório no cabeçalho do Excel. Verifique a linha 4 ou o período na linha 5." });
+  if (!selectedText) return null;
 
   const dates = parseBrazilianDates(selectedText);
   if (dates.length > 1 && dates[0] !== dates[1]) {
@@ -115,15 +163,20 @@ export async function extractOciosityReportPeriod(buffer: Buffer): Promise<Ocios
   return { type: "daily", periodStart: dates[0], periodEnd: dates[0] };
 }
 
+export async function extractOciosityReportPeriod(buffer: Buffer): Promise<OciosityReportPeriod> {
+  const workbook = await loadWorkbook(buffer);
+  const sheet = reportSheet(workbook);
+  const dataPeriod = extractDataPeriod(sheet, Boolean(workbook.properties.date1904));
+  const headerPeriod = extractHeaderPeriod(sheet);
+  if (headerPeriod?.type === "compiled") return headerPeriod;
+  if (dataPeriod) return dataPeriod;
+  if (headerPeriod) return headerPeriod;
+  throw new TRPCError({ code: "BAD_REQUEST", message: "Não foi possível encontrar a data do relatório na coluna B nem no cabeçalho do Excel." });
+}
+
 export function findLastDataRow(sheet: ExcelJS.Worksheet): number {
-  let lastRow = DATA_START_ROW - 1;
-  for (let rowNumber = DATA_START_ROW; rowNumber <= sheet.rowCount; rowNumber++) {
-    const dataCell = sheet.getCell(rowNumber, 3);
-    if (dataCell.isMerged && dataCell.master.address !== dataCell.address) continue;
-    const value = dataCell.value;
-    if (value !== null && value !== undefined && String(value).trim() !== "") lastRow = rowNumber;
-  }
-  if (lastRow < DATA_START_ROW) throw new TRPCError({ code: "BAD_REQUEST", message: "Não foram encontrados dados na coluna C a partir da linha 10." });
+  const lastRow = scanLastDataRow(sheet);
+  if (lastRow === null) throw new TRPCError({ code: "BAD_REQUEST", message: "Não foram encontrados dados na coluna B a partir da linha 10." });
   return lastRow;
 }
 

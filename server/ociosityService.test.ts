@@ -3,6 +3,7 @@ import ExcelJS from "exceljs";
 import {
   buildCompiledOciosityWorkbook,
   extractOciosityReportPeriod,
+  findLastDataRow,
   findMissingOciosityDates,
   processOciosityWorkbook,
 } from "./ociosityService";
@@ -18,10 +19,10 @@ async function makeDailyWorkbook(date: string, rowCount = 1) {
   sheet.mergeCells("A1:B1");
   sheet.getCell("A1").value = "Relatório de Ociosidade";
   sheet.getCell("F5").value = `Período: ${formatDate(date)} 00:00 à ${formatDate(date)} 23:59`;
-  sheet.getCell("C9").value = "Data";
+  sheet.getCell("B9").value = "Data";
   for (let index = 0; index < rowCount; index++) {
     const row = 10 + index;
-    sheet.getCell(row, 3).value = `${date} ${index + 1}`;
+    sheet.getCell(row, 2).value = `${date} ${index + 1}`;
     sheet.getCell(row, 8).value = index + 1;
     sheet.getCell(row, 9).value = index + 2;
     sheet.getCell(row, 12).value = index + 3;
@@ -42,6 +43,50 @@ async function makeDailyWorkbook(date: string, rowCount = 1) {
 }
 
 describe("extractOciosityReportPeriod", () => {
+  it("uses column B as the date source and stops at its first empty row", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("OciosidadeReport");
+    sheet.getCell("F4").value = "Data de emissão: 17/11/2025";
+    sheet.getCell("B10").value = "16/11/2025";
+    sheet.getCell("B11").value = "16/11/2025";
+    sheet.getCell("B13").value = "17/11/2025";
+    const input = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    expect(findLastDataRow(sheet)).toBe(11);
+    await expect(extractOciosityReportPeriod(input)).resolves.toEqual({
+      type: "daily",
+      periodStart: "2025-11-16",
+      periodEnd: "2025-11-16",
+    });
+  });
+
+  it("reads an Excel date cell in column B", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("OciosidadeReport");
+    sheet.getCell("B10").value = new Date(Date.UTC(2025, 10, 16));
+    const input = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    await expect(extractOciosityReportPeriod(input)).resolves.toEqual({
+      type: "daily",
+      periodStart: "2025-11-16",
+      periodEnd: "2025-11-16",
+    });
+  });
+
+  it("detects a compiled period from different dates in column B", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("OciosidadeReport");
+    sheet.getCell("B10").value = "01/11/2025";
+    sheet.getCell("B11").value = "02/11/2025";
+    const input = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    await expect(extractOciosityReportPeriod(input)).resolves.toEqual({
+      type: "compiled",
+      periodStart: "2025-11-01",
+      periodEnd: "2025-11-02",
+    });
+  });
+
   it("detects a daily date from the report header", async () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("OciosidadeReport");
@@ -113,9 +158,9 @@ describe("compiled Ociosidade reports", () => {
     expect(compiled.totalRow).toBe(16);
     expect(sheet.getCell("A1").value).toBe("Relatório de Ociosidade");
     expect(sheet.getCell("F5").text).toContain("01/11/2026 00:00 à 03/11/2026 23:59");
-    expect(sheet.getCell("C10").value).toBe("2026-11-01 1");
-    expect(sheet.getCell("C11").value).toBe("2026-11-02 1");
-    expect(sheet.getCell("C12").value).toBe("2026-11-03 1");
+    expect(sheet.getCell("B10").value).toBe("2026-11-01 1");
+    expect(sheet.getCell("B11").value).toBe("2026-11-02 1");
+    expect(sheet.getCell("B12").value).toBe("2026-11-03 1");
     expect(sheet.getCell("Q10").value).toBe("aux-2026-11-01-0");
     expect(sheet.getCell("Q12").value).toBe("aux-2026-11-03-0");
     expect(sheet.getCell("H15").value).toEqual({ formula: "SUM(H10:H12)" });
@@ -136,9 +181,9 @@ describe("processOciosityWorkbook", () => {
   it("writes totals in the expected rows and preserves auxiliary columns Q:S", async () => {
     const source = new ExcelJS.Workbook();
     const sheet = source.addWorksheet("OciosidadeReport");
-    sheet.getCell("C9").value = "Data";
+    sheet.getCell("B9").value = "Data";
     for (let row = 10; row <= 465; row++) {
-      sheet.getCell(row, 3).value = `2026-11-${String((row % 28) + 1).padStart(2, "0")}`;
+      sheet.getCell(row, 2).value = `2026-11-${String((row % 28) + 1).padStart(2, "0")}`;
       sheet.getCell(row, 17).value = `aux-${row}`;
       sheet.getCell(row, 18).value = row;
       sheet.getCell(row, 19).value = `keep-${row}`;
