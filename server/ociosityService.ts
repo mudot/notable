@@ -12,6 +12,14 @@ const DATA_START_ROW = 10;
 const TOTAL_COLUMNS = [8, 9, 12, 13, 14, 15] as const;
 const BR_DATE_PATTERN = /\b(\d{2})\/(\d{2})\/(\d{4})\b/g;
 
+export function sanitizeFilename(filename: string): string {
+  return filename
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9._-]/g, "-")
+    .replace(/-+/g, "-");
+}
+
 export type OciosityReportPeriod = {
   type: "daily" | "compiled";
   periodStart: string;
@@ -382,9 +390,10 @@ export const ociosityService = {
     }
 
     const filename = makeOciosityFilename(type, periodStart, periodEnd);
+    const storageFilename = sanitizeFilename(filename);
     const id = randomUUID();
     const rawPath = `users/${userId}/reports/${id}/original.xlsx`;
-    const processedPath = `users/${userId}/reports/${id}/${filename}`;
+    const processedPath = `users/${userId}/reports/${id}/${storageFilename}`;
     const contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     let rawUpload: Awaited<ReturnType<typeof store.upload>>;
     try {

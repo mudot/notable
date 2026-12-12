@@ -6,12 +6,20 @@ import {
   findLastDataRow,
   findMissingOciosityDates,
   processOciosityWorkbook,
+  sanitizeFilename,
 } from "./ociosityService";
 
 function formatDate(value: string) {
   const [year, month, day] = value.split("-");
   return `${day}/${month}/${year}`;
 }
+
+describe("sanitizeFilename", () => {
+  it("removes accents and replaces spaces and unsupported characters", () => {
+    expect(sanitizeFilename("Relatório de Ociosidade - 11.12.2026.xlsx"))
+      .toBe("Relatorio-de-Ociosidade-11.12.2026.xlsx");
+  });
+});
 
 async function makeDailyWorkbook(date: string, rowCount = 1) {
   const workbook = new ExcelJS.Workbook();
