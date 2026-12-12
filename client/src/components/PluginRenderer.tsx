@@ -105,6 +105,6 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
 
   return <section className="plugin-renderer" aria-label={`Plugin ${plugin.name}`}>
     <header className="plugin-renderer-header"><div><span className="eyebrow">PLUGIN INSTALADO</span><h2>{plugin.name}</h2></div><div><a className="button-quiet" href={iframeUrl} target="_blank" rel="noopener noreferrer"><ArrowUpRight size={14}/>Abrir em nova aba</a><button type="button" className="button-quiet" onClick={onBack}><ArrowLeft size={14}/>Voltar à loja</button></div></header>
-    <iframe className="plugin-renderer-frame" src={iframeUrl} title={plugin.name} sandbox="allow-scripts allow-same-origin allow-forms" referrerPolicy="strict-origin-when-cross-origin" loading="eager"/>
+    <iframe className="plugin-renderer-frame" src={iframeUrl} title={plugin.name} sandbox="allow-scripts allow-same-origin allow-forms allow-downloads" referrerPolicy="strict-origin-when-cross-origin" loading="eager"/>
   </section>;
 }
