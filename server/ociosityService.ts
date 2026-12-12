@@ -28,6 +28,17 @@ function storage() {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }).storage.from(bucketName);
 }
 
+function logStorageError(operation: string, error: unknown) {
+  const details = error && typeof error === "object" ? error as { message?: unknown; statusCode?: unknown; name?: unknown; code?: unknown } : {};
+  console.error("[Ociosidade] Storage error:", {
+    operation,
+    message: typeof details.message === "string" ? details.message : "Erro desconhecido no Supabase Storage",
+    statusCode: details.statusCode,
+    code: details.code,
+    name: details.name,
+  });
+}
+
 async function db() {
   const value = await getDb();
   if (!value) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Banco de dados indisponível." });
@@ -372,13 +383,30 @@ export const ociosityService = {
 
     const filename = makeOciosityFilename(type, periodStart, periodEnd);
     const id = randomUUID();
-    const rawPath = `${userId}/ociosity/${id}/original.xlsx`;
-    const processedPath = `${userId}/ociosity/${id}/${filename}`;
+    const rawPath = `users/${userId}/reports/${id}/original.xlsx`;
+    const processedPath = `users/${userId}/reports/${id}/${filename}`;
     const contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    const rawUpload = await store.upload(rawPath, input.buffer, { contentType, upsert: false });
-    if (rawUpload.error) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar o ficheiro original." });
-    const processedUpload = await store.upload(processedPath, processed.buffer, { contentType, upsert: false });
+    let rawUpload: Awaited<ReturnType<typeof store.upload>>;
+    try {
+      rawUpload = await store.upload(rawPath, input.buffer, { contentType, upsert: false });
+    } catch (error) {
+      logStorageError("upload_original", error);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar o ficheiro original." });
+    }
+    if (rawUpload.error) {
+      logStorageError("upload_original", rawUpload.error);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar o ficheiro original." });
+    }
+    let processedUpload: Awaited<ReturnType<typeof store.upload>>;
+    try {
+      processedUpload = await store.upload(processedPath, processed.buffer, { contentType, upsert: false });
+    } catch (error) {
+      logStorageError("upload_processed", error);
+      await store.remove([rawPath]);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar o relatório processado." });
+    }
     if (processedUpload.error) {
+      logStorageError("upload_processed", processedUpload.error);
       await store.remove([rawPath]);
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar o relatório processado." });
     }
