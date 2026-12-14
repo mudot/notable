@@ -199,15 +199,69 @@ export function findLastDataRow(sheet: ExcelJS.Worksheet): number {
   return lastRow;
 }
 
+function hasExpectedTotalStyle(cell: ExcelJS.Cell): boolean {
+  const fill = cell.fill;
+  return cell.font?.bold === true
+    && cell.border?.top?.style === "double"
+    && fill?.type === "pattern"
+    && fill.pattern === "solid"
+    && fill.fgColor?.argb?.toUpperCase() === "FFF2F2F2"
+    && cell.alignment?.horizontal === "right";
+}
+
+function applyTotalStyle(cell: ExcelJS.Cell) {
+  if (hasExpectedTotalStyle(cell)) return;
+  cell.font = { ...cell.font, bold: true };
+  cell.border = { ...cell.border, top: { ...cell.border?.top, style: "double" } };
+  cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } };
+  cell.alignment = { ...cell.alignment, horizontal: "right" };
+}
+
+function setTotalFormula(sheet: ExcelJS.Worksheet, row: number, column: number, formula: string) {
+  const candidate = sheet.getCell(row, column);
+  const cell = candidate.isMerged ? candidate.master : candidate;
+  cell.value = { formula };
+  applyTotalStyle(cell);
+}
+
+function removeStrikethrough(sheet: ExcelJS.Worksheet) {
+  const visited = new Set<string>();
+  for (let rowNumber = 1; rowNumber <= sheet.rowCount; rowNumber++) {
+    for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
+      const candidate = sheet.getCell(rowNumber, column);
+      const cell = candidate.isMerged ? candidate.master : candidate;
+      if (visited.has(cell.address)) continue;
+      visited.add(cell.address);
+      if (!cell.font?.strike) continue;
+      const font = { ...cell.font };
+      delete font.strike;
+      cell.font = font;
+    }
+  }
+  const conditionalFormattings = (sheet as unknown as {
+    conditionalFormattings?: Array<{ rules?: Array<{ style?: { font?: { strike?: boolean; [property: string]: unknown }; [property: string]: unknown } }> }>;
+  }).conditionalFormattings ?? [];
+  for (const formatting of conditionalFormattings) {
+    for (const rule of formatting.rules ?? []) {
+      const currentFont = rule.style?.font;
+      if (!currentFont?.strike) continue;
+      const font = { ...currentFont };
+      delete font.strike;
+      rule.style = { ...rule.style, font };
+    }
+  }
+}
+
 function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number) {
   const sumRow = lastDataRow + 3;
   const totalRow = lastDataRow + 4;
   for (const column of TOTAL_COLUMNS) {
     const letter = sheet.getColumn(column).letter;
-    sheet.getCell(sumRow, column).value = { formula: `SUM(${letter}${DATA_START_ROW}:${letter}${lastDataRow})` };
+    setTotalFormula(sheet, sumRow, column, `SUM(${letter}${DATA_START_ROW}:${letter}${lastDataRow})`);
   }
-  sheet.getCell(totalRow, 8).value = { formula: `SUM(H${sumRow}:L${sumRow})` };
-  sheet.getCell(totalRow, 13).value = { formula: `SUM(M${sumRow}:O${sumRow})` };
+  setTotalFormula(sheet, totalRow, 8, `SUM(H${sumRow}:L${sumRow})`);
+  setTotalFormula(sheet, totalRow, 13, `SUM(M${sumRow}:O${sumRow})`);
+  removeStrikethrough(sheet);
   return { lastDataRow, sumRow, totalRow };
 }
 
