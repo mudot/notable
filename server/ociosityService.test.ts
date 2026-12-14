@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import ExcelJS from "exceljs";
 import {
@@ -15,7 +15,7 @@ function formatDate(value: string) {
   return `${day}/${month}/${year}`;
 }
 
-function comparableStyle(style: ExcelJS.Style) {
+function comparableStyle(style: Partial<ExcelJS.Style>) {
   const normalized = JSON.parse(JSON.stringify(style)) as Record<string, any>;
   if (normalized.numFmt === "General") delete normalized.numFmt;
   if (normalized.alignment) {
@@ -214,6 +214,42 @@ describe("compiled Ociosidade reports", () => {
 });
 
 describe("processOciosityWorkbook", () => {
+  it("reapplies header styles after reopening the serialized workbook and logs the final buffer styles", async () => {
+    const input = await readFile(new URL("./fixtures/ocioso-reference-daily.xlsx", import.meta.url));
+    const source = new ExcelJS.Workbook();
+    await source.xlsx.load(input as unknown as ArrayBuffer);
+    const sourceSheet = source.getWorksheet("OciosidadeReport")!;
+    sourceSheet.getCell("E9").font = { ...sourceSheet.getCell("E9").font, italic: true };
+    sourceSheet.getCell("Q9").font = { ...sourceSheet.getCell("Q9").font, strike: true };
+    sourceSheet.getCell("R9").font = { ...sourceSheet.getCell("R9").font, strike: true };
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => undefined);
+
+    try {
+      const processed = await processOciosityWorkbook(Buffer.from(await source.xlsx.writeBuffer()));
+      const outputWorkbook = new ExcelJS.Workbook();
+      await outputWorkbook.xlsx.load(processed.buffer as unknown as ArrayBuffer);
+      const output = outputWorkbook.getWorksheet("OciosidadeReport")!;
+      for (const address of ["E9", "F9", "Q9", "R9"]) {
+        const cell = output.getCell(address);
+        expect(cell.font.bold).toBe(true);
+        expect(cell.font.italic ?? false).toBe(false);
+        expect(cell.font.strike ?? false).toBe(false);
+        expect(cell.alignment.wrapText).toBe(true);
+        expect(cell.alignment.horizontal).toBe("center");
+      }
+
+      const logCall = infoSpy.mock.calls.find(([message]) => message === "[Ociosidade] Estilos dos cabeçalhos imediatamente antes da gravação final:");
+      expect(logCall).toBeDefined();
+      const loggedStyles = logCall?.[1] as Record<string, { bold: boolean; italic: boolean; strike: boolean; alignment: ExcelJS.Alignment }>;
+      for (const address of ["E9", "F9", "Q9", "R9"]) {
+        expect(loggedStyles[address]).toMatchObject({ bold: true, italic: false, strike: false });
+        expect(loggedStyles[address].alignment).toMatchObject({ horizontal: "center", wrapText: true });
+      }
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
   it("restores the full reference layout on a styleless raw workbook without changing values or Q:S", async () => {
     const reference = await readFile(new URL("./fixtures/ocioso-reference-daily.xlsx", import.meta.url));
     const source = new ExcelJS.Workbook();

@@ -529,6 +529,24 @@ function normalizeOciosityHeaderStyles(sheet: ExcelJS.Worksheet, template: Ocios
   }
 }
 
+async function serializeOciosityWorkbook(workbook: ExcelJS.Workbook, template: OciosityTemplate): Promise<Buffer> {
+  const intermediateBuffer = Buffer.from(await workbook.xlsx.writeBuffer());
+  const finalWorkbook = await loadWorkbook(intermediateBuffer);
+  const finalSheet = reportSheet(finalWorkbook);
+  normalizeOciosityHeaderStyles(finalSheet, template);
+  const headerStyles = Object.fromEntries(["E9", "F9", "Q9", "R9"].map(address => {
+    const cell = finalSheet.getCell(address);
+    return [address, {
+      italic: cell.font.italic ?? false,
+      strike: cell.font.strike ?? false,
+      bold: cell.font.bold,
+      alignment: cell.alignment,
+    }];
+  }));
+  console.info("[Ociosidade] Estilos dos cabeçalhos imediatamente antes da gravação final:", headerStyles);
+  return Buffer.from(await finalWorkbook.xlsx.writeBuffer());
+}
+
 export async function processOciosityWorkbook(input: Buffer): Promise<{ buffer: Buffer; lastDataRow: number; sumRow: number; totalRow: number }> {
   const workbook = await loadWorkbook(input);
   const sheet = reportSheet(workbook);
@@ -537,8 +555,8 @@ export async function processOciosityWorkbook(input: Buffer): Promise<{ buffer: 
   await restoreTemplateVisuals(sheet, lastDataRow, template);
   const result = writeTotals(sheet, lastDataRow, template);
   normalizeOciosityHeaderStyles(sheet, template);
-  const arrayBuffer = await workbook.xlsx.writeBuffer();
-  return { buffer: Buffer.from(arrayBuffer), ...result };
+  const buffer = await serializeOciosityWorkbook(workbook, template);
+  return { buffer, ...result };
 }
 
 export function findMissingOciosityDates(periodStart: string, periodEnd: string, availableDates: Iterable<string>): string[] {
@@ -724,8 +742,8 @@ export async function buildCompiledOciosityWorkbook(
   updateCompilationHeader(firstSheet, periodStart, periodEnd);
   const totals = writeTotals(firstSheet, lastDataRow, template);
   normalizeOciosityHeaderStyles(firstSheet, template);
-  const arrayBuffer = await firstWorkbook.xlsx.writeBuffer();
-  return { buffer: Buffer.from(arrayBuffer), ...totals };
+  const buffer = await serializeOciosityWorkbook(firstWorkbook, template);
+  return { buffer, ...totals };
 }
 
 export function makeOciosityFilename(type: "daily" | "compiled", periodStart: string, periodEnd: string) {
