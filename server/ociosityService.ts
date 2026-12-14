@@ -199,34 +199,37 @@ export function findLastDataRow(sheet: ExcelJS.Worksheet): number {
   return lastRow;
 }
 
-function hasExpectedTotalStyle(cell: ExcelJS.Cell): boolean {
-  const fill = cell.fill;
-  return cell.font?.bold === true
-    && cell.border?.top?.style === "double"
-    && fill?.type === "pattern"
-    && fill.pattern === "solid"
-    && fill.fgColor?.argb?.toUpperCase() === "FFF2F2F2"
-    && cell.alignment?.horizontal === "right";
+const TOTAL_HEADER_TEXT = "qtd. veiculos entrada rotativo";
+
+function normalizeHeaderText(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase("pt-BR");
 }
 
-function applyTotalStyle(cell: ExcelJS.Cell) {
-  if (hasExpectedTotalStyle(cell)) return;
-  cell.font = { ...cell.font, bold: true };
-  cell.border = { ...cell.border, top: { ...cell.border?.top, style: "double" } };
-  cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } };
-  cell.alignment = { ...cell.alignment, horizontal: "right" };
+function findTotalHeaderRow(sheet: ExcelJS.Worksheet, lastDataRow: number): number {
+  for (let rowNumber = lastDataRow + 1; rowNumber <= sheet.rowCount; rowNumber++) {
+    if (normalizeHeaderText(headerCellText(sheet.getCell(rowNumber, 8))) === TOTAL_HEADER_TEXT) return rowNumber;
+  }
+  throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém a linha original de cabeçalhos de totalização após os dados." });
 }
 
 function setTotalFormula(sheet: ExcelJS.Worksheet, row: number, column: number, formula: string) {
   const candidate = sheet.getCell(row, column);
   const cell = candidate.isMerged ? candidate.master : candidate;
   cell.value = { formula };
-  applyTotalStyle(cell);
 }
 
-function removeStrikethrough(sheet: ExcelJS.Worksheet) {
+function rangeTouchesDataRows(ref: string | undefined, lastDataRow: number): boolean {
+  if (!ref) return true;
+  return ref.split(/[\s,]+/).filter(Boolean).some(range => {
+    const rowNumbers = [...range.matchAll(/\$?[A-Z]{1,3}\$?(\d+)/gi)].map(match => Number(match[1]));
+    if (!rowNumbers.length) return true;
+    return Math.max(...rowNumbers) >= DATA_START_ROW && Math.min(...rowNumbers) <= lastDataRow;
+  });
+}
+
+function removeStrikethrough(sheet: ExcelJS.Worksheet, lastDataRow: number) {
   const visited = new Set<string>();
-  for (let rowNumber = 1; rowNumber <= sheet.rowCount; rowNumber++) {
+  for (let rowNumber = DATA_START_ROW; rowNumber <= lastDataRow; rowNumber++) {
     for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
       const candidate = sheet.getCell(rowNumber, column);
       const cell = candidate.isMerged ? candidate.master : candidate;
@@ -239,9 +242,10 @@ function removeStrikethrough(sheet: ExcelJS.Worksheet) {
     }
   }
   const conditionalFormattings = (sheet as unknown as {
-    conditionalFormattings?: Array<{ rules?: Array<{ style?: { font?: { strike?: boolean; [property: string]: unknown }; [property: string]: unknown } }> }>;
+    conditionalFormattings?: Array<{ ref?: string; rules?: Array<{ style?: { font?: { strike?: boolean; [property: string]: unknown }; [property: string]: unknown } }> }>;
   }).conditionalFormattings ?? [];
   for (const formatting of conditionalFormattings) {
+    if (!rangeTouchesDataRows(formatting.ref, lastDataRow)) continue;
     for (const rule of formatting.rules ?? []) {
       const currentFont = rule.style?.font;
       if (!currentFont?.strike) continue;
@@ -253,15 +257,19 @@ function removeStrikethrough(sheet: ExcelJS.Worksheet) {
 }
 
 function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number) {
-  const sumRow = lastDataRow + 3;
-  const totalRow = lastDataRow + 4;
+  const headerRow = findTotalHeaderRow(sheet, lastDataRow);
+  const sumRow = headerRow + 1;
+  const totalRow = headerRow + 2;
+  if (totalRow > sheet.rowCount) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém as linhas originais de fórmulas de totalização." });
+  }
   for (const column of TOTAL_COLUMNS) {
     const letter = sheet.getColumn(column).letter;
     setTotalFormula(sheet, sumRow, column, `SUM(${letter}${DATA_START_ROW}:${letter}${lastDataRow})`);
   }
   setTotalFormula(sheet, totalRow, 8, `SUM(H${sumRow}:L${sumRow})`);
   setTotalFormula(sheet, totalRow, 13, `SUM(M${sumRow}:O${sumRow})`);
-  removeStrikethrough(sheet);
+  removeStrikethrough(sheet, lastDataRow);
   return { lastDataRow, sumRow, totalRow };
 }
 
@@ -316,16 +324,60 @@ function cloneValue<T>(value: T): T {
   return value;
 }
 
+type RowMerge = { startColumn: number; endColumn: number };
+type CapturedRow = { values: unknown[]; styles: unknown[]; height?: number; merges: RowMerge[] };
+
+function getRowMerges(sheet: ExcelJS.Worksheet, rowNumber: number): RowMerge[] {
+  return sheet.model.merges.flatMap(reference => {
+    const [startAddress, endAddress] = reference.split(":");
+    const start = sheet.getCell(startAddress);
+    const end = sheet.getCell(endAddress);
+    return Number(start.row) === rowNumber && Number(end.row) === rowNumber
+      ? [{ startColumn: Number(start.col), endColumn: Number(end.col) }]
+      : [];
+  });
+}
+
+function captureRow(sheet: ExcelJS.Worksheet, rowNumber: number, columnCount: number): CapturedRow {
+  const row = sheet.getRow(rowNumber);
+  const values: unknown[] = [];
+  const styles: unknown[] = [];
+  for (let column = 1; column <= columnCount; column++) {
+    const cell = row.getCell(column);
+    values.push(cell.isMerged && cell.master.address !== cell.address ? null : cloneValue(cell.value));
+    styles.push(cloneValue(cell.style));
+  }
+  return { values, styles, height: row.height, merges: getRowMerges(sheet, rowNumber) };
+}
+
+function writeCapturedRow(sheet: ExcelJS.Worksheet, rowNumber: number, saved: CapturedRow) {
+  const row = sheet.getRow(rowNumber);
+  row.height = saved.height as number;
+  saved.values.forEach((value, index) => {
+    row.getCell(index + 1).value = cloneValue(value) as ExcelJS.CellValue;
+  });
+  saved.styles.forEach((style, index) => {
+    row.getCell(index + 1).style = cloneValue(style) as ExcelJS.Style;
+  });
+  for (const merge of saved.merges) {
+    sheet.mergeCells(rowNumber, merge.startColumn, rowNumber, merge.endColumn);
+  }
+  saved.styles.forEach((style, index) => {
+    row.getCell(index + 1).style = cloneValue(style) as ExcelJS.Style;
+  });
+}
+
 function updateCompilationHeader(sheet: ExcelJS.Worksheet, periodStart: string, periodEnd: string) {
   for (let row = 4; row <= 6; row++) {
     for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
       const cell = sheet.getCell(row, column);
       const text = headerCellText(cell);
-      if (!/per[ií]odo/i.test(text)) continue;
+      if (cell.isMerged && cell.master.address !== cell.address) continue;
+      if (!/per[ií]odo/i.test(text) || parseBrazilianDates(text).length === 0) continue;
       const replacements = [formatBrazilianDate(periodStart), formatBrazilianDate(periodEnd)];
       let count = 0;
-      const updated = text.replace(BR_DATE_PATTERN, () => replacements[Math.min(count++, 1)]);
-      cell.value = count > 1 ? updated : `${updated} à ${replacements[1]}`;
+      const updated = text.replace(new RegExp(BR_DATE_PATTERN.source, "g"), () => replacements[Math.min(count++, 1)]);
+      cell.value = count >= 2 ? updated : `${updated} à ${replacements[1]}`;
       return;
     }
   }
@@ -353,7 +405,36 @@ export async function buildCompiledOciosityWorkbook(
   const firstWorkbook = await loadWorkbook(firstFile.buffer);
   const firstSheet = reportSheet(firstWorkbook);
   const firstLastDataRow = findLastDataRow(firstSheet);
-  const rowsToInsert: Array<{ values: unknown[]; sourceRow: ExcelJS.Row }> = [];
+  const totalHeaderRow = findTotalHeaderRow(firstSheet, firstLastDataRow);
+  const originalSumRow = totalHeaderRow + 1;
+  const originalTotalRow = totalHeaderRow + 2;
+  if (originalTotalRow > firstSheet.rowCount) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "O relatório diário não contém as linhas originais de totalização." });
+  }
+  const columnCount = Math.max(firstSheet.columnCount, 19);
+  const footerStartRow = firstLastDataRow + 1;
+  const footerRows: CapturedRow[] = [];
+  for (let rowNumber = footerStartRow; rowNumber <= originalTotalRow; rowNumber++) {
+    footerRows.push(captureRow(firstSheet, rowNumber, columnCount));
+  }
+  const footerMerges = firstSheet.model.merges.filter(reference => {
+    const [startAddress, endAddress] = reference.split(":");
+    const start = firstSheet.getCell(startAddress);
+    const end = firstSheet.getCell(endAddress);
+    return Number(start.row) >= footerStartRow && Number(end.row) <= originalTotalRow;
+  });
+  for (const reference of footerMerges) firstSheet.unMergeCells(reference);
+  for (let rowNumber = footerStartRow; rowNumber <= originalTotalRow; rowNumber++) {
+    const row = firstSheet.getRow(rowNumber);
+    for (let column = 1; column <= columnCount; column++) {
+      const cell = row.getCell(column);
+      cell.value = null;
+      cell.style = {};
+    }
+    row.height = undefined as unknown as number;
+  }
+
+  const rowsToInsert: CapturedRow[] = [];
 
   for (const date of orderedDates.slice(1)) {
     const dailyFile = filesByDate.get(date);
@@ -361,24 +442,18 @@ export async function buildCompiledOciosityWorkbook(
     const dailyWorkbook = await loadWorkbook(dailyFile.buffer);
     const dailySheet = reportSheet(dailyWorkbook);
     const lastRow = findLastDataRow(dailySheet);
-    const columnCount = Math.max(firstSheet.columnCount, dailySheet.columnCount, 19);
+    const dailyColumnCount = Math.max(columnCount, dailySheet.columnCount);
     for (let rowNumber = DATA_START_ROW; rowNumber <= lastRow; rowNumber++) {
-      const sourceRow = dailySheet.getRow(rowNumber);
-      const values = Array.from({ length: columnCount }, (_, column) => cloneValue(sourceRow.getCell(column + 1).value));
-      rowsToInsert.push({ values, sourceRow });
+      rowsToInsert.push(captureRow(dailySheet, rowNumber, dailyColumnCount));
     }
   }
 
-  if (rowsToInsert.length) {
-    const insertAt = firstLastDataRow + 1;
-    firstSheet.spliceRows(insertAt, 0, ...rowsToInsert.map(row => row.values));
-    rowsToInsert.forEach(({ sourceRow }, index) => {
-      const destinationRow = firstSheet.getRow(insertAt + index);
-      destinationRow.height = sourceRow.height;
-      sourceRow.eachCell({ includeEmpty: true }, (sourceCell, column) => {
-        destinationRow.getCell(column).style = cloneValue(sourceCell.style);
-      });
-    });
+  for (let index = 0; index < rowsToInsert.length; index++) {
+    writeCapturedRow(firstSheet, footerStartRow + index, rowsToInsert[index]);
+  }
+  const shiftedFooterStart = footerStartRow + rowsToInsert.length;
+  for (let index = 0; index < footerRows.length; index++) {
+    writeCapturedRow(firstSheet, shiftedFooterStart + index, footerRows[index]);
   }
 
   const lastDataRow = firstLastDataRow + rowsToInsert.length;
