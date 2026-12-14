@@ -225,6 +225,18 @@ async function restoreTemplateVisuals(sheet: ExcelJS.Worksheet, lastDataRow: num
     }
   }
 
+  // Reassert the authoritative header styles after restoring merged cells, preventing
+  // stale style records from the uploaded workbook from retaining italic/strike flags.
+  for (const address of ["E9", "R9"] as const) {
+    const cell = sheet.getCell(address);
+    const font = cloneValue(cell.font) as ExcelJS.Font;
+    font.bold = true;
+    font.italic = false;
+    font.strike = false;
+    cell.font = font;
+    cell.alignment = { ...cell.alignment, horizontal: "center", wrapText: true };
+  }
+
   const dataRowMerges = reference.model.merges.filter(merge => {
     const [startAddress, endAddress] = merge.split(":");
     return Number(/\d+$/.exec(startAddress)?.[0]) === 10 && Number(/\d+$/.exec(endAddress)?.[0]) === 10;

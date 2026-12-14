@@ -255,6 +255,20 @@ describe("processOciosityWorkbook", () => {
         expect(output.getCell(row, column).style).toEqual(template.getCell(10, column).style);
       }
     }
+    for (const address of ["E9", "F9", "R9"]) {
+      const outputCell = output.getCell(address);
+      const referenceCell = template.getCell(address);
+      expect(outputCell.font.bold).toBe(true);
+      expect(outputCell.font.italic ?? false).toBe(false);
+      expect(outputCell.font.strike ?? false).toBe(false);
+      expect(outputCell.alignment.wrapText).toBe(true);
+      expect(outputCell.alignment.horizontal).toBe("center");
+      expect(outputCell.font).toEqual(referenceCell.font);
+      expect(outputCell.alignment).toEqual(referenceCell.alignment);
+      expect(outputCell.fill).toEqual(referenceCell.fill);
+      expect(outputCell.border).toEqual(referenceCell.border);
+    }
+    expect(output.model.merges).toContain("E9:F9");
     for (let row = 35; row <= 37; row++) {
       for (let column = 1; column <= 19; column++) {
         expect(output.getCell(row, column).style).toEqual(template.getCell(row, column).style);
