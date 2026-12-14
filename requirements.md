@@ -24,3 +24,6 @@
 - Guardar original e processado num bucket privado dedicado; armazenar chaves internas e gerar ligações assinadas de download com validade curta.
 - Isolar histórico, seleção dos diários e downloads por `ctx.user.id`; aplicar autenticação, validação XLSX e limite de tamanho em uploads multipart.
 - Incluir migration 0025 no setup PGlite e validar extração, deteção de dias ausentes e compilação com workbooks sintéticos. Não aplicar migrations em produção nem fazer deploy sem autorização específica.
+- Permitir renomear relatórios processados sem alterar a chave sanitizada do objeto no Storage; manter o nome apresentado e o nome de download na base de dados.
+- Permitir excluir relatórios apenas pelo respetivo proprietário; apagar os objetos original e processado com credenciais de serviço antes da linha da base de dados, e manter o registo se a remoção no Storage falhar.
+- Disponibilizar ações de renomear e excluir em cada cartão do plugin standalone; após sucesso, atualizar o histórico e pedir confirmação antes de excluir.

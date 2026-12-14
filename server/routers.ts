@@ -172,6 +172,10 @@ export const appRouter = router({
   ociosity: router({
     history: protectedProcedure.query(({ ctx }) => ociosityService.listReports(ctx.user.id)),
     download: protectedProcedure.input(z.object({ reportId: z.string().uuid() })).query(({ ctx, input }) => ociosityService.createDownloadUrl(ctx.user.id, input.reportId)),
+    renameReport: protectedProcedure.input(z.object({ reportId: z.string().uuid(), newFilename: z.string().trim().min(1).max(255) }))
+      .mutation(({ ctx, input }) => ociosityService.renameReport(ctx.user.id, input.reportId, input.newFilename)),
+    deleteReport: protectedProcedure.input(z.object({ reportId: z.string().uuid() }))
+      .mutation(({ ctx, input }) => ociosityService.deleteReport(ctx.user.id, input.reportId)),
   }),
   finance: router({
 		createTransaction: protectedProcedure.input(financeTransactionFields).mutation(async ({ ctx, input }) => {

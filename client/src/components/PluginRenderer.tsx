@@ -22,6 +22,8 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const createTask = trpc.task.create.useMutation();
+  const renameOciosityReport = trpc.ociosity.renameReport.useMutation();
+  const deleteOciosityReport = trpc.ociosity.deleteReport.useMutation();
   const isNativeSpreadsheet = pluginId === "spreadsheet" || pluginId === "planilhas";
   const pluginQuery = trpc.plugin.get.useQuery({ pluginId }, { retry: false, enabled: pluginId !== "finance" && !isNativeSpreadsheet });
   const plugin = pluginQuery.data as PluginDetail | undefined;
@@ -88,13 +90,27 @@ export default function PluginRenderer({ pluginId, onBack }: { pluginId: string;
             respond(await utils.ociosity.download.fetch({ reportId }));
             break;
           }
+          case "RENAME_OCIOSITY_REPORT": {
+            if (plugin?.id !== "ociosity") throw new Error("Esta operação só está disponível para o plugin Ociosidade.");
+            const payload = request.payload as { reportId?: unknown; newFilename?: unknown } | null;
+            if (!payload || typeof payload !== "object" || typeof payload.reportId !== "string" || typeof payload.newFilename !== "string") throw new Error("Dados de renomeação inválidos.");
+            respond(await renameOciosityReport.mutateAsync({ reportId: payload.reportId, newFilename: payload.newFilename }));
+            break;
+          }
+          case "DELETE_OCIOSITY_REPORT": {
+            if (plugin?.id !== "ociosity") throw new Error("Esta operação só está disponível para o plugin Ociosidade.");
+            const reportId = request.payload && typeof request.payload === "object" ? request.payload.reportId : null;
+            if (typeof reportId !== "string") throw new Error("Relatório inválido.");
+            respond(await deleteOciosityReport.mutateAsync({ reportId }));
+            break;
+          }
           default: throw new Error("Ação de plugin desconhecida.");
         }
       } catch (error) { respond(null, error instanceof Error ? error.message : "Falha ao processar a solicitação do plugin."); }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [pluginOrigin, pluginToken, permissions, user, utils.task.list, createTask, plugin]);
+  }, [pluginOrigin, pluginToken, permissions, user, utils.task.list, createTask, renameOciosityReport, deleteOciosityReport, plugin]);
 
   if (pluginId === "finance") return <FinancePage />;
   if (isNativeSpreadsheet) return <Suspense fallback={<section className="plugin-renderer-state" role="status"><LoaderCircle size={19} className="plugin-spinner"/>A carregar Planilhas…</section>}><SpreadsheetPage onExit={onBack}/></Suspense>;

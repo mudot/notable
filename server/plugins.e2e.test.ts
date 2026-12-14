@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { appRouter } from "./routers";
@@ -6,6 +6,9 @@ import { createPgliteTestDb } from "./testDb";
 import { closeDbForTests } from "./db";
 import { ociosityReports, plugins, userPlugins, users } from "../drizzle/schema";
 import type { TrpcContext } from "./_core/context";
+
+const storageMocks = vi.hoisted(() => ({ remove: vi.fn() }));
+vi.mock("@supabase/supabase-js", () => ({ createClient: () => ({ storage: { from: () => ({ remove: storageMocks.remove }) } }) }));
 
 type Person = { id: number; openId: string; email: string; name: string };
 
@@ -20,7 +23,13 @@ describe("Marketplace de Plugins (PGlite + tRPC)", () => {
     return person as Person;
   };
 
-  beforeAll(async () => { db = await createPgliteTestDb(); }, 60_000);
+  beforeAll(async () => {
+    process.env.SUPABASE_URL = "https://storage.test";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.OCIOSITY_STORAGE_BUCKET = "ociosity-reports";
+    storageMocks.remove.mockResolvedValue({ error: null });
+    db = await createPgliteTestDb();
+  }, 60_000);
   afterAll(async () => { await closeDbForTests().catch(() => undefined); }, 30_000);
 
   it("migra Finanças, Ociosidade e Planilhas como plugins aprovados e lista somente aprovados", async () => {
@@ -65,10 +74,45 @@ describe("Marketplace de Plugins (PGlite + tRPC)", () => {
     const owner = await addPerson("ociosity-owner");
     const other = await addPerson("ociosity-other");
     const id = randomUUID();
-    await db.insert(ociosityReports).values({ id, userId: owner.id, filename: "Relatório de Ociosidade - 19.11.2026.xlsx", type: "daily", rawFileUrl: `${owner.id}/ociosity/${id}/original.xlsx`, processedFileUrl: `${owner.id}/ociosity/${id}/processed.xlsx`, periodStart: "2026-11-19", periodEnd: "2026-11-19" });
+    await db.insert(ociosityReports).values({ id, userId: owner.id, filename: "Relatório de Ociosidade - 19.11.2026.xlsx", type: "daily", rawFileUrl: `users/${owner.id}/reports/${id}/original.xlsx`, processedFileUrl: `users/${owner.id}/reports/${id}/processed.xlsx`, periodStart: "2026-11-19", periodEnd: "2026-11-19" });
     expect(await callerFor(owner).ociosity.history()).toHaveLength(1);
     expect(await callerFor(other).ociosity.history()).toHaveLength(0);
     await expect(callerFor(other).ociosity.download({ reportId: id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("renomeia apenas para o proprietário e remove os dois objetos antes da linha", async () => {
+    const owner = await addPerson("ociosity-edit-owner");
+    const other = await addPerson("ociosity-edit-other");
+    const id = randomUUID();
+    const rawPath = `users/${owner.id}/reports/${id}/original.xlsx`;
+    const processedPath = `users/${owner.id}/reports/${id}/Relatorio.xlsx`;
+    await db.insert(ociosityReports).values({ id, userId: owner.id, filename: "Relatorio.xlsx", type: "daily", rawFileUrl: rawPath, processedFileUrl: processedPath, periodStart: "2026-11-19", periodEnd: "2026-11-19" });
+
+    await expect(callerFor(other).ociosity.renameReport({ reportId: id, newFilename: "Sem autorização.xlsx" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const renamed = await callerFor(owner).ociosity.renameReport({ reportId: id, newFilename: "Relatório com acentos.xlsx" });
+    expect(renamed.filename).toBe("Relatório com acentos.xlsx");
+    await expect(callerFor(owner).ociosity.renameReport({ reportId: id, newFilename: "  " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    storageMocks.remove.mockClear();
+    await expect(callerFor(other).ociosity.deleteReport({ reportId: id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(storageMocks.remove).not.toHaveBeenCalled();
+    storageMocks.remove.mockImplementationOnce(async () => {
+      expect(await db.select().from(ociosityReports).where(eq(ociosityReports.id, id)).limit(1)).toHaveLength(1);
+      return { error: null };
+    });
+    await expect(callerFor(owner).ociosity.deleteReport({ reportId: id })).resolves.toEqual({ success: true, id });
+    expect(storageMocks.remove).toHaveBeenCalledWith([rawPath, processedPath]);
+    expect(await db.select().from(ociosityReports).where(eq(ociosityReports.id, id)).limit(1)).toHaveLength(0);
+  });
+
+  it("mantém o registo se a remoção no Storage falhar", async () => {
+    const owner = await addPerson("ociosity-storage-error");
+    const id = randomUUID();
+    await db.insert(ociosityReports).values({ id, userId: owner.id, filename: "Relatorio.xlsx", type: "daily", rawFileUrl: `users/${owner.id}/reports/${id}/original.xlsx`, processedFileUrl: `users/${owner.id}/reports/${id}/processed.xlsx`, periodStart: "2026-11-19", periodEnd: "2026-11-19" });
+    storageMocks.remove.mockResolvedValueOnce({ error: new Error("storage unavailable") });
+    await expect(callerFor(owner).ociosity.deleteReport({ reportId: id })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+    expect(await db.select().from(ociosityReports).where(eq(ociosityReports.id, id)).limit(1)).toHaveLength(1);
+    storageMocks.remove.mockResolvedValue({ error: null });
   });
 
   it("submete para revisão, bloqueia moderação de usuário comum e permite aprovar/rejeitar apenas como admin", async () => {

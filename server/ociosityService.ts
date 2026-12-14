@@ -811,4 +811,44 @@ export const ociosityService = {
     if (error || !data?.signedUrl) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível preparar o download." });
     return { url: data.signedUrl, filename: report.filename };
   },
+  async renameReport(userId: number, reportId: string, newFilename: string) {
+    const filename = newFilename.trim();
+    if (!filename || filename.length > 255) throw new TRPCError({ code: "BAD_REQUEST", message: "O nome deve ter entre 1 e 255 caracteres." });
+    const database = await db();
+    const [report] = await database.update(ociosityReports).set({ filename })
+      .where(and(eq(ociosityReports.id, reportId), eq(ociosityReports.userId, userId)))
+      .returning({ id: ociosityReports.id, filename: ociosityReports.filename, type: ociosityReports.type, periodStart: ociosityReports.periodStart, periodEnd: ociosityReports.periodEnd, createdAt: ociosityReports.createdAt });
+    if (!report) throw new TRPCError({ code: "NOT_FOUND", message: "Relatório não encontrado." });
+    return report;
+  },
+  async deleteReport(userId: number, reportId: string) {
+    const database = await db();
+    const [report] = await database.select({ id: ociosityReports.id, rawFileUrl: ociosityReports.rawFileUrl, processedFileUrl: ociosityReports.processedFileUrl })
+      .from(ociosityReports).where(and(eq(ociosityReports.id, reportId), eq(ociosityReports.userId, userId))).limit(1);
+    if (!report) throw new TRPCError({ code: "NOT_FOUND", message: "Relatório não encontrado." });
+
+    // These columns contain object keys. Refuse unexpected/legacy values rather than risk deleting another object.
+    const expectedPrefix = `users/${userId}/reports/${reportId}/`;
+    const objectPaths = [report.rawFileUrl, report.processedFileUrl];
+    if (objectPaths.some(path => !path.startsWith(expectedPrefix) || path.includes(".."))) {
+      console.error("[Ociosidade] Storage error:", { operation: "delete_report", message: "Caminho de objeto inválido para o relatório." });
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível validar os ficheiros deste relatório." });
+    }
+
+    try {
+      const { error } = await storage().remove(objectPaths);
+      if (error) {
+        logStorageError("delete_report", error);
+        throw new Error("Storage remove returned an error");
+      }
+    } catch (error) {
+      if (!(error instanceof Error && error.message === "Storage remove returned an error")) logStorageError("delete_report", error);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível remover os ficheiros do relatório. O registo foi mantido; tente novamente." });
+    }
+
+    const [deleted] = await database.delete(ociosityReports)
+      .where(and(eq(ociosityReports.id, reportId), eq(ociosityReports.userId, userId))).returning({ id: ociosityReports.id });
+    if (!deleted) throw new TRPCError({ code: "NOT_FOUND", message: "Relatório não encontrado." });
+    return { success: true as const, id: deleted.id };
+  },
 };
