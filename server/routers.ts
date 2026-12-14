@@ -4,6 +4,7 @@ import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ensureDefaultCategoriesForUser, getDb } from "./db";
+import { pluginListErrorDetails } from "./dbDiagnostics";
 import { taskBoards, taskBoardColumns, categories, financeTransactions, notifications, spreadsheets, subtasks, taskShares, tasks, taskTemplates, users } from "../drizzle/schema";
 import { deletePlugin, getPlugin, installPlugin, listPendingPlugins, listPlugins, reviewPlugin, submitPlugin, uninstallPlugin } from "./pluginService";
 import { chatWithTaskAssistant, taskAssistantInput } from "./aiAssistant";
@@ -143,7 +144,15 @@ function visibleTaskFields() {
 export const appRouter = router({
   system: systemRouter,
   plugin: router({
-    list: protectedProcedure.query(({ ctx }) => listPlugins(ctx.user.id)),
+    list: protectedProcedure.query(async ({ ctx }) => {
+      console.log("[plugin.list] Iniciando consulta");
+      try {
+        return await listPlugins(ctx.user.id);
+      } catch (error) {
+        console.error("[plugin.list] Falha ao consultar catálogo:", pluginListErrorDetails(error));
+        throw error;
+      }
+    }),
     get: protectedProcedure.input(z.object({ pluginId: z.string().min(1).max(64) })).query(({ ctx, input }) => getPlugin(ctx.user.id, input.pluginId)),
     developerKeys: router({
       list: protectedProcedure.query(({ ctx }) => listDeveloperApiKeys(ctx.user.id)),
