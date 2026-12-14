@@ -94,7 +94,7 @@ async function loadOciosityTemplate(): Promise<OciosityTemplate> {
       for (let row = 1; row <= Math.max(sheet.rowCount, 37); row++) {
         for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
           const cell = sheet.getCell(row, column);
-          if (Object.keys(cell.style).length) stylesMap.set(cell.address, cloneValue(cell.style));
+          stylesMap.set(cell.address, cloneValue(cell.style));
         }
       }
       return { sheet, stylesMap };
@@ -108,13 +108,6 @@ function copyTemplateStyle(sheet: ExcelJS.Worksheet, template: OciosityTemplate,
   if (style) sheet.getCell(targetAddress).style = cloneValue(style) as ExcelJS.Style;
 }
 
-function hasReportFormatting(sheet: ExcelJS.Worksheet): boolean {
-  return ["A1", "B9", "H9", "B10", "D10"].every(address => {
-    const style = sheet.getCell(address).style;
-    return Object.keys(style).length > 0;
-  });
-}
-
 function mapTemplateMerge(reference: string, targetRow?: number): string {
   const [startAddress, endAddress] = reference.split(":");
   if (targetRow === undefined) return reference;
@@ -124,8 +117,39 @@ function mapTemplateMerge(reference: string, targetRow?: number): string {
   return `${startCell[1]}${targetRow}:${endCell[1]}${targetRow}`;
 }
 
+function hasReferenceVisuals(sheet: ExcelJS.Worksheet, lastDataRow: number, template: OciosityTemplate): boolean {
+  const sameStyle = (actual: Partial<ExcelJS.Style>, expected: Partial<ExcelJS.Style>) => JSON.stringify(actual) === JSON.stringify(expected);
+  const reference = template.sheet;
+  for (const row of [1, 2, 3, 4, 5, 6, 7, 8, 9, 34, 35, 36, 37]) {
+    if (reference.getRow(row).height !== sheet.getRow(row).height) return false;
+    for (let column = 1; column <= 19; column++) {
+      if (!sameStyle(sheet.getCell(row, column).style, reference.getCell(row, column).style)) return false;
+    }
+  }
+  for (let row = 10; row <= lastDataRow; row++) {
+    if (reference.getRow(10).height !== sheet.getRow(row).height) return false;
+    for (let column = 1; column <= 19; column++) {
+      if (!sameStyle(sheet.getCell(row, column).style, reference.getCell(10, column).style)) return false;
+    }
+  }
+  for (const [row, label] of [[3, "Nome da Garagem:"], [4, "Emissão:"], [5, "Período:"], [6, "Vagas consideradas (TODOS) :"]] as const) {
+    if (normalizeHeaderText(headerCellText(sheet.getCell(row, 3))) !== normalizeHeaderText(label)) return false;
+  }
+  const requiredMerges = reference.model.merges.filter(merge => {
+    const [startAddress, endAddress] = merge.split(":");
+    const startRow = Number(/\d+$/.exec(startAddress)?.[0]);
+    const endRow = Number(/\d+$/.exec(endAddress)?.[0]);
+    return endRow <= 9 || (startRow === 10 && endRow === 10) || (startRow >= 35 && endRow <= 37);
+  }).flatMap(merge => {
+    const [startAddress] = merge.split(":");
+    const row = Number(/\d+$/.exec(startAddress)?.[0]);
+    return row === 10 ? Array.from({ length: Math.max(0, lastDataRow - 9) }, (_, index) => mapTemplateMerge(merge, index + 10)) : [merge];
+  });
+  return requiredMerges.every(merge => sheet.model.merges.includes(merge));
+}
+
 async function restoreTemplateVisuals(sheet: ExcelJS.Worksheet, lastDataRow: number, template: OciosityTemplate) {
-  if (hasReportFormatting(sheet)) return;
+  if (hasReferenceVisuals(sheet, lastDataRow, template)) return;
   const reference = template.sheet;
 
   for (let column = 1; column <= 19; column++) {
@@ -135,18 +159,47 @@ async function restoreTemplateVisuals(sheet: ExcelJS.Worksheet, lastDataRow: num
     targetColumn.hidden = sourceColumn.hidden;
   }
 
-  for (let row = 1; row <= 9; row++) {
-    const sourceRow = reference.getRow(row);
-    const targetRow = sheet.getRow(row);
-    if (sourceRow.height) targetRow.height = sourceRow.height;
+  const metadataLabels = new Map<number, string>([
+    [3, "Nome da Garagem:"],
+    [4, "Emissão:"],
+    [5, "Período:"],
+    [6, "Vagas consideradas (TODOS) :"],
+  ]);
+  const metadataValues = new Map<number, { value: ExcelJS.CellValue; sourceAddress: string }>();
+  for (const rowNumber of metadataLabels.keys()) {
+    const valueCell = sheet.getCell(rowNumber, 6);
+    if (valueCell.value !== null && valueCell.value !== undefined && valueCell.value !== "") {
+      metadataValues.set(rowNumber, { value: cloneValue(valueCell.value), sourceAddress: valueCell.address });
+      continue;
+    }
     for (let column = 1; column <= 19; column++) {
-      const sourceCell = sourceRow.getCell(column);
-      const targetCell = targetRow.getCell(column);
-      if ((targetCell.value === null || targetCell.value === undefined || targetCell.value === "")
-        && sourceCell.value !== null && sourceCell.value !== undefined
-        && !(row === 3 && column === 6) && !(row >= 4 && row <= 6 && column === 6)) {
-        targetCell.value = cloneValue(sourceCell.value) as ExcelJS.CellValue;
+      const cell = sheet.getCell(rowNumber, column);
+      if (cell.isMerged && cell.master.address !== cell.address) continue;
+      const text = headerCellText(cell);
+      if (!text || normalizeHeaderText(text) === normalizeHeaderText(metadataLabels.get(rowNumber)!)) continue;
+      metadataValues.set(rowNumber, { value: cloneValue(cell.value) as ExcelJS.CellValue, sourceAddress: cell.address });
+      break;
+    }
+  }
+
+  for (const merge of [...sheet.model.merges]) {
+    const [startAddress, endAddress] = merge.split(":");
+    const startRow = Number(sheet.getCell(startAddress).row);
+    const endRow = Number(sheet.getCell(endAddress).row);
+    if (startRow <= 6 && endRow >= 3) sheet.unMergeCells(merge);
+  }
+  for (const [rowNumber, label] of metadataLabels) {
+    for (let column = 1; column <= 19; column++) {
+      const cell = sheet.getCell(rowNumber, column);
+      if (normalizeHeaderText(headerCellText(cell)) === normalizeHeaderText(label) && cell.address !== `C${rowNumber}`) {
+        cell.value = null;
       }
+    }
+    sheet.getCell(rowNumber, 3).value = label;
+    const metadataValue = metadataValues.get(rowNumber);
+    if (metadataValue) {
+      sheet.getCell(rowNumber, 6).value = cloneValue(metadataValue.value) as ExcelJS.CellValue;
+      if (metadataValue.sourceAddress !== `F${rowNumber}`) sheet.getCell(metadataValue.sourceAddress).value = null;
     }
   }
 
@@ -156,8 +209,18 @@ async function restoreTemplateVisuals(sheet: ExcelJS.Worksheet, lastDataRow: num
     if (sourceRow <= 9) mergeIfAvailable(sheet, merge);
   }
   for (let row = 1; row <= 9; row++) {
+    const sourceRow = reference.getRow(row);
+    const targetRow = sheet.getRow(row);
+    if (sourceRow.height) targetRow.height = sourceRow.height;
     for (let column = 1; column <= 19; column++) {
+      const sourceCell = sourceRow.getCell(column);
       const address = sheet.getCell(row, column).address;
+      const targetCell = sheet.getCell(address);
+      if ((targetCell.value === null || targetCell.value === undefined || targetCell.value === "")
+        && sourceCell.value !== null && sourceCell.value !== undefined
+        && !(row >= 3 && row <= 6 && column === 6)) {
+        targetCell.value = cloneValue(sourceCell.value) as ExcelJS.CellValue;
+      }
       copyTemplateStyle(sheet, template, address, address);
     }
   }
@@ -170,12 +233,12 @@ async function restoreTemplateVisuals(sheet: ExcelJS.Worksheet, lastDataRow: num
     const target = sheet.getRow(row);
     const source = reference.getRow(10);
     if (source.height) target.height = source.height;
+    for (const merge of dataRowMerges) mergeIfAvailable(sheet, mapTemplateMerge(merge, row));
     for (let column = 1; column <= 19; column++) {
       const address = sheet.getCell(row, column).address;
       const sourceAddress = reference.getCell(10, column).address;
       copyTemplateStyle(sheet, template, address, sourceAddress);
     }
-    for (const merge of dataRowMerges) mergeIfAvailable(sheet, mapTemplateMerge(merge, row));
   }
 }
 
@@ -412,9 +475,7 @@ function createTotalRows(sheet: ExcelJS.Worksheet, lastDataRow: number, template
   const sumRow = lastDataRow + 3;
   const totalRow = lastDataRow + 4;
   for (const [column, value] of TOTAL_LABELS) sheet.getCell(headerRow, column).value = value;
-  copyTemplateRow(sheet, template, headerRow, 35);
-  copyTemplateRow(sheet, template, sumRow, 36);
-  copyTemplateRow(sheet, template, totalRow, 37);
+  copyTemplateRow(sheet, template, spacerRow, 34);
   return { headerRow, sumRow, totalRow };
 }
 
@@ -423,6 +484,11 @@ function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number, template: Oc
   const { sumRow, totalRow } = existingHeaderRow === null
     ? createTotalRows(sheet, lastDataRow, template)
     : { sumRow: existingHeaderRow + 1, totalRow: existingHeaderRow + 2 };
+  const headerRow = existingHeaderRow ?? lastDataRow + 2;
+  copyTemplateRow(sheet, template, lastDataRow + 1, 34);
+  copyTemplateRow(sheet, template, headerRow, 35);
+  copyTemplateRow(sheet, template, sumRow, 36);
+  copyTemplateRow(sheet, template, totalRow, 37);
   if (totalRow > sheet.rowCount) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém as linhas originais de fórmulas de totalização." });
   }

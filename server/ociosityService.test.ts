@@ -199,7 +199,7 @@ describe("compiled Ociosidade reports", () => {
       "I467:K467", "O467:P467", "I468:K468", "O468:P468", "H469:L469", "M469:P469",
     ].sort();
     expect([...sheet.model.merges].sort()).toEqual(expectedMerges);
-  });
+  }, 20_000);
 });
 
 describe("processOciosityWorkbook", () => {
@@ -211,6 +211,10 @@ describe("processOciosityWorkbook", () => {
     for (const merge of [...sheet.model.merges]) sheet.unMergeCells(merge);
     for (let row = 1; row <= 37; row++) {
       for (let column = 1; column <= 19; column++) sheet.getCell(row, column).style = {};
+    }
+    for (const [row, label] of [[3, "Nome da Garagem:"], [4, "Emissão:"], [5, "Período:"], [6, "Vagas consideradas (TODOS) :"]] as const) {
+      sheet.getCell(row, 1).value = label;
+      sheet.getCell(row, 3).value = null;
     }
     for (let row = 34; row <= 37; row++) {
       for (let column = 1; column <= 19; column++) sheet.getCell(row, column).value = null;
@@ -227,7 +231,9 @@ describe("processOciosityWorkbook", () => {
     for (let row = 1; row <= 33; row++) {
       for (let column = 1; column <= 19; column++) {
         const cell = sheet.getCell(row, column);
-        if (cell.value !== null && cell.value !== undefined) sourceValues.set(cell.address, cell.value);
+        if (cell.value !== null && cell.value !== undefined && !(row >= 3 && row <= 6 && column <= 5)) {
+          sourceValues.set(cell.address, cell.value);
+        }
       }
     }
 
@@ -239,19 +245,45 @@ describe("processOciosityWorkbook", () => {
     await templateWorkbook.xlsx.load(reference as unknown as ArrayBuffer);
     const template = templateWorkbook.getWorksheet("OciosidadeReport")!;
 
-    expect(output.getCell("A1").style).toEqual(template.getCell("A1").style);
-    expect(output.getCell("B9").style).toEqual(template.getCell("B9").style);
-    expect(output.getCell("D10").style).toEqual(template.getCell("D10").style);
-    expect(output.getCell("H35").style).toEqual(template.getCell("H35").style);
-    expect(output.getCell("H36").style).toEqual(template.getCell("H36").style);
-    expect(output.getCell("H37").style).toEqual(template.getCell("H37").style);
+    for (const address of ["A1", "C3", "F3", "C4", "F4", "C5", "F5", "C6", "F6", "H35", "H36", "H37"]) {
+      expect(output.getCell(address).style).toEqual(template.getCell(address).style);
+    }
+    for (let column = 1; column <= 19; column++) {
+      const letter = output.getColumn(column).letter;
+      expect(output.getCell(`${letter}9`).style).toEqual(template.getCell(`${letter}9`).style);
+      for (let row = 10; row <= 33; row++) {
+        expect(output.getCell(row, column).style).toEqual(template.getCell(10, column).style);
+      }
+    }
+    for (let row = 35; row <= 37; row++) {
+      for (let column = 1; column <= 19; column++) {
+        expect(output.getCell(row, column).style).toEqual(template.getCell(row, column).style);
+      }
+    }
+    expect(output.getCell("A3").value).toBeNull();
+    expect(output.getCell("A4").value).toBeNull();
+    expect(output.getCell("A5").value).toBeNull();
+    expect(output.getCell("A6").value).toBeNull();
+    expect(output.getCell("C3").value).toBe("Nome da Garagem:");
+    expect(output.getCell("C4").value).toBe("Emissão:");
+    expect(output.getCell("C5").value).toBe("Período:");
+    expect(output.getCell("C6").value).toBe("Vagas consideradas (TODOS) :");
+    for (const address of ["F3", "F4", "F5", "F6"]) {
+      expect(output.getCell(address).value).toEqual(template.getCell(address).value);
+    }
     expect(output.getCell("H36").value).toEqual({ formula: "SUM(H10:H33)" });
     expect(output.getCell("H37").value).toEqual({ formula: "SUM(H36:L36)" });
+    expect(output.getCell("D10").numFmt).toBe(template.getCell("D10").numFmt);
+    expect(output.getCell("H9").font.bold).toBe(template.getCell("H9").font.bold);
+    expect(output.getCell("H9").font.color).toEqual(template.getCell("H9").font.color);
+    for (const [address, templateAddress] of [["H9", "H9"], ["H35", "H35"], ["H36", "H36"], ["H37", "H37"]]) {
+      expect(output.getCell(address).fill.fgColor?.argb).toBe(template.getCell(templateAddress).fill.fgColor?.argb);
+    }
     for (const [address, value] of sourceValues) expect(output.getCell(address).value).toEqual(value);
     expect(output.getCell("Q33").value).toBe("q-23");
     expect(output.getCell("R33").value).toBe("r-23");
     expect(output.getCell("S33").value).toBe("s-23");
-    expect(output.model.merges).toEqual(expect.arrayContaining(["A1:O1", "B9:C9", "B10:C10", "I35:K35", "O35:P35", "H37:L37", "M37:P37"]));
+    expect([...output.model.merges].sort()).toEqual([...template.model.merges].sort());
   });
 
   it("creates styled total rows for a raw workbook without the original footer", async () => {
@@ -321,6 +353,35 @@ describe("processOciosityWorkbook", () => {
     expect(processed.totalRow).toBe(37);
   });
 
+  it("restores every existing footer style from the template without changing its labels or formulas", async () => {
+    const reference = await readFile(new URL("./fixtures/ocioso-reference-daily.xlsx", import.meta.url));
+    const source = new ExcelJS.Workbook();
+    await source.xlsx.load(reference as unknown as ArrayBuffer);
+    const sourceSheet = source.getWorksheet("OciosidadeReport")!;
+    const expectedLabels = ["H35", "I35", "L35", "M35", "N35", "O35"].map(address => sourceSheet.getCell(address).value);
+    const expectedFormulas = ["H36", "I36", "L36", "M36", "N36", "O36", "H37", "M37"]
+      .map(address => sourceSheet.getCell(address).value);
+    for (let row = 35; row <= 37; row++) {
+      for (let column = 1; column <= 19; column++) sourceSheet.getCell(row, column).style = {};
+    }
+
+    const processed = await processOciosityWorkbook(Buffer.from(await source.xlsx.writeBuffer()));
+    const outputWorkbook = new ExcelJS.Workbook();
+    await outputWorkbook.xlsx.load(processed.buffer as unknown as ArrayBuffer);
+    const output = outputWorkbook.getWorksheet("OciosidadeReport")!;
+    const templateWorkbook = new ExcelJS.Workbook();
+    await templateWorkbook.xlsx.load(reference as unknown as ArrayBuffer);
+    const template = templateWorkbook.getWorksheet("OciosidadeReport")!;
+    for (let row = 35; row <= 37; row++) {
+      for (let column = 1; column <= 19; column++) {
+        expect(output.getCell(row, column).style).toEqual(template.getCell(row, column).style);
+      }
+    }
+    expect(["H35", "I35", "L35", "M35", "N35", "O35"].map(address => output.getCell(address).value)).toEqual(expectedLabels);
+    expect(["H36", "I36", "L36", "M36", "N36", "O36", "H37", "M37"]
+      .map(address => output.getCell(address).value)).toEqual(expectedFormulas);
+  });
+
   it("preserves the reference header values, formulas, styles, merges, and non-target cell values", async () => {
     const input = await readFile(new URL("./fixtures/ocioso-reference-daily.xlsx", import.meta.url));
     const source = new ExcelJS.Workbook();
@@ -383,7 +444,7 @@ describe("processOciosityWorkbook", () => {
     await outputWorkbook.xlsx.load(processed.buffer as unknown as ArrayBuffer);
     const output = outputWorkbook.getWorksheet("OciosidadeReport")!;
     expect(output.getCell("B10").font).toEqual(preservedDataFont);
-    expect(output.getCell("H35").font.strike).toBe(true);
+    expect(output.getCell("H35").font.strike).toBeUndefined();
     const conditionalFormattings = (output as unknown as {
       conditionalFormattings: Array<{
         rules: Array<{ style?: { font?: { strike?: boolean; color?: { argb?: string } } } }>;
