@@ -200,16 +200,24 @@ export function findLastDataRow(sheet: ExcelJS.Worksheet): number {
 }
 
 const TOTAL_HEADER_TEXT = "qtd. veiculos entrada rotativo";
+const TOTAL_LABELS = new Map<number, string>([
+  [8, "Qtd. Veiculos Entrada Rotativo"],
+  [9, "Qtd. Veiculos Entrada Credenciado"],
+  [12, "Qtd. Veiculos Entrada Mensalista"],
+  [13, "Qtd. Veiculos Saida Rotativo"],
+  [14, "Qtd. Veiculos Saida Credenciado"],
+  [15, "Qtd. Veiculos Saida Mensalista"],
+]);
 
 function normalizeHeaderText(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase("pt-BR");
 }
 
-function findTotalHeaderRow(sheet: ExcelJS.Worksheet, lastDataRow: number): number {
+function findTotalHeaderRow(sheet: ExcelJS.Worksheet, lastDataRow: number): number | null {
   for (let rowNumber = lastDataRow + 1; rowNumber <= sheet.rowCount; rowNumber++) {
-    if (normalizeHeaderText(headerCellText(sheet.getCell(rowNumber, 8))) === TOTAL_HEADER_TEXT) return rowNumber;
+    if (normalizeHeaderText(headerCellText(sheet.getCell(rowNumber, 8))).includes(TOTAL_HEADER_TEXT)) return rowNumber;
   }
-  throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém a linha original de cabeçalhos de totalização após os dados." });
+  return null;
 }
 
 function setTotalFormula(sheet: ExcelJS.Worksheet, row: number, column: number, formula: string) {
@@ -256,10 +264,80 @@ function removeStrikethrough(sheet: ExcelJS.Worksheet, lastDataRow: number) {
   }
 }
 
+function totalCellStyle(kind: "header" | "sum" | "grandTotal"): Partial<ExcelJS.Style> {
+  const isHeader = kind === "header";
+  const isGrandTotal = kind === "grandTotal";
+  return {
+    font: { name: "Arial", size: 10, bold: true, color: { argb: "FF000000" } },
+    border: {
+      left: { style: "hair" },
+      right: { style: "hair" },
+      top: { style: isHeader || isGrandTotal ? "double" : "thin" },
+      bottom: { style: "hair" },
+    },
+    fill: { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } },
+    alignment: {
+      horizontal: isHeader ? "center" : "right",
+      vertical: "middle",
+      wrapText: isHeader,
+    },
+  };
+}
+
+function mergeIfAvailable(sheet: ExcelJS.Worksheet, reference: string) {
+  if (sheet.model.merges.includes(reference)) return;
+  const [startAddress, endAddress] = reference.split(":");
+  const start = sheet.getCell(startAddress);
+  const end = sheet.getCell(endAddress);
+  const overlaps = sheet.model.merges.some(existing => {
+    const [existingStartAddress, existingEndAddress] = existing.split(":");
+    const existingStart = sheet.getCell(existingStartAddress);
+    const existingEnd = sheet.getCell(existingEndAddress);
+    return existingStart.row <= end.row && existingEnd.row >= start.row
+      && existingStart.col <= end.col && existingEnd.col >= start.col;
+  });
+  if (overlaps) throw new TRPCError({ code: "BAD_REQUEST", message: `O Excel contém uma mesclagem incompatível com a linha de totalização (${reference}).` });
+  sheet.mergeCells(reference);
+}
+
+function createTotalRows(sheet: ExcelJS.Worksheet, lastDataRow: number) {
+  const spacerRow = lastDataRow + 1;
+  const headerRow = lastDataRow + 2;
+  const sumRow = lastDataRow + 3;
+  const totalRow = lastDataRow + 4;
+  const spacer = sheet.getRow(spacerRow);
+  for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
+    const cell = spacer.getCell(column);
+    if (cell.value === null || cell.value === undefined) cell.value = null;
+  }
+
+  const labels = TOTAL_LABELS;
+  for (let column = 8; column <= 16; column++) {
+    const headerCell = sheet.getCell(headerRow, column);
+    headerCell.value = labels.get(column) ?? null;
+    headerCell.style = { ...headerCell.style, ...totalCellStyle("header") };
+    const sumCell = sheet.getCell(sumRow, column);
+    sumCell.style = { ...sumCell.style, ...totalCellStyle("sum") };
+  }
+  for (let column = 8; column <= 16; column++) {
+    const cell = sheet.getCell(totalRow, column);
+    cell.style = { ...cell.style, ...totalCellStyle("grandTotal") };
+  }
+
+  for (const row of [headerRow, sumRow]) {
+    mergeIfAvailable(sheet, `I${row}:K${row}`);
+    mergeIfAvailable(sheet, `O${row}:P${row}`);
+  }
+  mergeIfAvailable(sheet, `H${totalRow}:L${totalRow}`);
+  mergeIfAvailable(sheet, `M${totalRow}:P${totalRow}`);
+  return { headerRow, sumRow, totalRow };
+}
+
 function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number) {
-  const headerRow = findTotalHeaderRow(sheet, lastDataRow);
-  const sumRow = headerRow + 1;
-  const totalRow = headerRow + 2;
+  const existingHeaderRow = findTotalHeaderRow(sheet, lastDataRow);
+  const { sumRow, totalRow } = existingHeaderRow === null
+    ? createTotalRows(sheet, lastDataRow)
+    : { sumRow: existingHeaderRow + 1, totalRow: existingHeaderRow + 2 };
   if (totalRow > sheet.rowCount) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém as linhas originais de fórmulas de totalização." });
   }
@@ -405,7 +483,8 @@ export async function buildCompiledOciosityWorkbook(
   const firstWorkbook = await loadWorkbook(firstFile.buffer);
   const firstSheet = reportSheet(firstWorkbook);
   const firstLastDataRow = findLastDataRow(firstSheet);
-  const totalHeaderRow = findTotalHeaderRow(firstSheet, firstLastDataRow);
+  const totalHeaderRow = findTotalHeaderRow(firstSheet, firstLastDataRow)
+    ?? createTotalRows(firstSheet, firstLastDataRow).headerRow;
   const originalSumRow = totalHeaderRow + 1;
   const originalTotalRow = totalHeaderRow + 2;
   if (originalTotalRow > firstSheet.rowCount) {

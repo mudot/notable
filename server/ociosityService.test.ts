@@ -203,6 +203,77 @@ describe("compiled Ociosidade reports", () => {
 });
 
 describe("processOciosityWorkbook", () => {
+  it("creates styled total rows for a raw workbook without the original footer", async () => {
+    const reference = await readFile(new URL("./fixtures/ocioso-reference-daily.xlsx", import.meta.url));
+    const source = new ExcelJS.Workbook();
+    await source.xlsx.load(reference as unknown as ArrayBuffer);
+    const sheet = source.getWorksheet("OciosidadeReport")!;
+    for (const merge of [...sheet.model.merges]) {
+      const [startAddress] = merge.split(":");
+      if (sheet.getCell(startAddress).row > 33) sheet.unMergeCells(merge);
+    }
+    for (let row = 34; row <= 37; row++) {
+      const target = sheet.getRow(row);
+      for (let column = 1; column <= 19; column++) {
+        target.getCell(column).value = null;
+        target.getCell(column).style = {};
+      }
+    }
+    for (let index = 0; index < 24; index++) {
+      sheet.getCell(10 + index, 2).value = `15/11/2026`;
+      sheet.getCell(10 + index, 8).value = index + 1;
+      sheet.getCell(10 + index, 9).value = index + 2;
+      sheet.getCell(10 + index, 12).value = index + 3;
+      sheet.getCell(10 + index, 13).value = index + 4;
+      sheet.getCell(10 + index, 14).value = index + 5;
+      sheet.getCell(10 + index, 15).value = index + 6;
+      sheet.getCell(10 + index, 17).value = `extra-q-${index}`;
+      sheet.getCell(10 + index, 18).value = `extra-r-${index}`;
+      sheet.getCell(10 + index, 19).value = `extra-s-${index}`;
+    }
+
+    const processed = await processOciosityWorkbook(Buffer.from(await source.xlsx.writeBuffer()));
+    const result = new ExcelJS.Workbook();
+    await result.xlsx.load(processed.buffer as unknown as ArrayBuffer);
+    const output = result.getWorksheet("OciosidadeReport")!;
+    const headerValues: Record<string, string> = {
+      H35: "Qtd. Veiculos Entrada Rotativo",
+      I35: "Qtd. Veiculos Entrada Credenciado",
+      L35: "Qtd. Veiculos Entrada Mensalista",
+      M35: "Qtd. Veiculos Saida Rotativo",
+      N35: "Qtd. Veiculos Saida Credenciado",
+      O35: "Qtd. Veiculos Saida Mensalista",
+    };
+    for (const [address, value] of Object.entries(headerValues)) {
+      expect(output.getCell(address).value).toBe(value);
+      expect(output.getCell(address).font.bold).toBe(true);
+      expect(output.getCell(address).border.top?.style).toBe("double");
+      expect(output.getCell(address).fill.fgColor?.argb).toBe("FFF2F2F2");
+      expect(output.getCell(address).alignment.horizontal).toBe("center");
+    }
+    for (const [address, formula] of Object.entries({
+      H36: "SUM(H10:H33)", I36: "SUM(I10:I33)", L36: "SUM(L10:L33)",
+      M36: "SUM(M10:M33)", N36: "SUM(N10:N33)", O36: "SUM(O10:O33)",
+      H37: "SUM(H36:L36)", M37: "SUM(M36:O36)",
+    })) {
+      expect(output.getCell(address).value).toEqual({ formula });
+      expect(output.getCell(address).font.bold).toBe(true);
+      expect(output.getCell(address).fill.fgColor?.argb).toBe("FFF2F2F2");
+      expect(output.getCell(address).alignment.horizontal).toBe("right");
+    }
+    expect(output.getCell("H36").border.top?.style).toBe("thin");
+    expect(output.getCell("H37").border.top?.style).toBe("double");
+    expect(output.getCell("M37").border.top?.style).toBe("double");
+    expect(output.getCell("Q33").value).toBe("extra-q-23");
+    expect(output.getCell("R33").value).toBe("extra-r-23");
+    expect(output.getCell("S33").value).toBe("extra-s-23");
+    expect(output.model.merges).toEqual(expect.arrayContaining([
+      "I35:K35", "O35:P35", "I36:K36", "O36:P36", "H37:L37", "M37:P37",
+    ]));
+    expect(processed.sumRow).toBe(36);
+    expect(processed.totalRow).toBe(37);
+  });
+
   it("preserves the reference header values, formulas, styles, merges, and non-target cell values", async () => {
     const input = await readFile(new URL("./fixtures/ocioso-reference-daily.xlsx", import.meta.url));
     const source = new ExcelJS.Workbook();
