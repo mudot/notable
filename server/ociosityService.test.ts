@@ -15,6 +15,17 @@ function formatDate(value: string) {
   return `${day}/${month}/${year}`;
 }
 
+function comparableStyle(style: ExcelJS.Style) {
+  const normalized = JSON.parse(JSON.stringify(style)) as Record<string, any>;
+  if (normalized.numFmt === "General") delete normalized.numFmt;
+  if (normalized.alignment) {
+    if (normalized.alignment.indent === 0) delete normalized.alignment.indent;
+    if (normalized.alignment.shrinkToFit === false) delete normalized.alignment.shrinkToFit;
+    if (normalized.alignment.textRotation === 0) delete normalized.alignment.textRotation;
+  }
+  return normalized;
+}
+
 describe("sanitizeFilename", () => {
   it("removes accents and replaces spaces and unsupported characters", () => {
     expect(sanitizeFilename("Relatório de Ociosidade - 11.12.2026.xlsx"))
@@ -246,16 +257,16 @@ describe("processOciosityWorkbook", () => {
     const template = templateWorkbook.getWorksheet("OciosidadeReport")!;
 
     for (const address of ["A1", "C3", "F3", "C4", "F4", "C5", "F5", "C6", "F6", "H35", "H36", "H37"]) {
-      expect(output.getCell(address).style).toEqual(template.getCell(address).style);
+      expect(comparableStyle(output.getCell(address).style)).toEqual(comparableStyle(template.getCell(address).style));
     }
     for (let column = 1; column <= 19; column++) {
       const letter = output.getColumn(column).letter;
-      expect(output.getCell(`${letter}9`).style).toEqual(template.getCell(`${letter}9`).style);
+      expect(comparableStyle(output.getCell(`${letter}9`).style)).toEqual(comparableStyle(template.getCell(`${letter}9`).style));
       for (let row = 10; row <= 33; row++) {
-        expect(output.getCell(row, column).style).toEqual(template.getCell(10, column).style);
+        expect(comparableStyle(output.getCell(row, column).style)).toEqual(comparableStyle(template.getCell(10, column).style));
       }
     }
-    for (const address of ["E9", "F9", "R9"]) {
+    for (const address of ["E9", "F9", "Q9", "R9"]) {
       const outputCell = output.getCell(address);
       const referenceCell = template.getCell(address);
       expect(outputCell.font.bold).toBe(true);
@@ -263,15 +274,15 @@ describe("processOciosityWorkbook", () => {
       expect(outputCell.font.strike ?? false).toBe(false);
       expect(outputCell.alignment.wrapText).toBe(true);
       expect(outputCell.alignment.horizontal).toBe("center");
-      expect(outputCell.font).toEqual(referenceCell.font);
-      expect(outputCell.alignment).toEqual(referenceCell.alignment);
-      expect(outputCell.fill).toEqual(referenceCell.fill);
-      expect(outputCell.border).toEqual(referenceCell.border);
+      expect(comparableStyle(outputCell.style)).toEqual(comparableStyle(referenceCell.style));
+
+
+
     }
     expect(output.model.merges).toContain("E9:F9");
     for (let row = 35; row <= 37; row++) {
       for (let column = 1; column <= 19; column++) {
-        expect(output.getCell(row, column).style).toEqual(template.getCell(row, column).style);
+        expect(comparableStyle(output.getCell(row, column).style)).toEqual(comparableStyle(template.getCell(row, column).style));
       }
     }
     expect(output.getCell("A3").value).toBeNull();
@@ -346,7 +357,7 @@ describe("processOciosityWorkbook", () => {
     };
     for (const [address, value] of Object.entries(headerValues)) {
       expect(output.getCell(address).value).toBe(value);
-      expect(output.getCell(address).style).toEqual(templateSheet.getCell(address).style);
+      expect(comparableStyle(output.getCell(address).style)).toEqual(comparableStyle(templateSheet.getCell(address).style));
     }
     for (const [address, formula] of Object.entries({
       H36: "SUM(H10:H33)", I36: "SUM(I10:I33)", L36: "SUM(L10:L33)",
@@ -355,7 +366,7 @@ describe("processOciosityWorkbook", () => {
     })) {
       expect(output.getCell(address).value).toEqual({ formula });
       const templateAddress = address === "H37" || address === "M37" ? address : address.replace(/\d+$/, "36");
-      expect(output.getCell(address).style).toEqual(templateSheet.getCell(templateAddress).style);
+      expect(comparableStyle(output.getCell(address).style)).toEqual(comparableStyle(templateSheet.getCell(templateAddress).style));
     }
     expect(output.getCell("Q33").value).toBe("extra-q-23");
     expect(output.getCell("R33").value).toBe("extra-r-23");
@@ -388,7 +399,7 @@ describe("processOciosityWorkbook", () => {
     const template = templateWorkbook.getWorksheet("OciosidadeReport")!;
     for (let row = 35; row <= 37; row++) {
       for (let column = 1; column <= 19; column++) {
-        expect(output.getCell(row, column).style).toEqual(template.getCell(row, column).style);
+        expect(comparableStyle(output.getCell(row, column).style)).toEqual(comparableStyle(template.getCell(row, column).style));
       }
     }
     expect(["H35", "I35", "L35", "M35", "N35", "O35"].map(address => output.getCell(address).value)).toEqual(expectedLabels);
@@ -428,7 +439,7 @@ describe("processOciosityWorkbook", () => {
         const sourceCell = original.getCell(row, column);
         const anchor = sourceCell.isMerged ? sourceCell.master.address : sourceCell.address;
         const outputCell = output.getCell(row, column);
-        expect(outputCell.style).toEqual(sourceCell.style);
+        expect(comparableStyle(outputCell.style)).toEqual(comparableStyle(sourceCell.style));
         if (!updatedAnchors.has(anchor)) expect(outputCell.value).toEqual(sourceCell.value);
       }
     }

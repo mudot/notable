@@ -225,18 +225,6 @@ async function restoreTemplateVisuals(sheet: ExcelJS.Worksheet, lastDataRow: num
     }
   }
 
-  // Reassert the authoritative header styles after restoring merged cells, preventing
-  // stale style records from the uploaded workbook from retaining italic/strike flags.
-  for (const address of ["E9", "R9"] as const) {
-    const cell = sheet.getCell(address);
-    const font = cloneValue(cell.font) as ExcelJS.Font;
-    font.bold = true;
-    font.italic = false;
-    font.strike = false;
-    cell.font = font;
-    cell.alignment = { ...cell.alignment, horizontal: "center", wrapText: true };
-  }
-
   const dataRowMerges = reference.model.merges.filter(merge => {
     const [startAddress, endAddress] = merge.split(":");
     return Number(/\d+$/.exec(startAddress)?.[0]) === 10 && Number(/\d+$/.exec(endAddress)?.[0]) === 10;
@@ -514,6 +502,33 @@ function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number, template: Oc
   return { lastDataRow, sumRow, totalRow };
 }
 
+function normalizeOciosityHeaderStyles(sheet: ExcelJS.Worksheet, template: OciosityTemplate) {
+  for (const address of ["E9", "Q9", "R9"] as const) {
+    copyTemplateStyle(sheet, template, address, address);
+    const cell = sheet.getCell(address);
+    const font = cloneValue(cell.font) as ExcelJS.Font;
+    font.bold = true;
+    font.italic = false;
+    font.strike = false;
+    cell.font = font;
+    cell.alignment = { ...cell.alignment, horizontal: "center", wrapText: true };
+  }
+  const conditionalFormattings = (sheet as unknown as { conditionalFormattings?: Array<{ ref?: string }> }).conditionalFormattings;
+  if (conditionalFormattings) {
+    const protectedHeaders = ["E9", "F9", "Q9", "R9"];
+    (sheet as unknown as { conditionalFormattings: Array<{ ref?: string }> }).conditionalFormattings = conditionalFormattings.filter(({ ref }) =>
+      !protectedHeaders.some(address => ref?.split(/[ ,]+/).some(range => {
+        const [start, end = start] = range.split(":");
+        if (!start || !end) return false;
+        const startCell = sheet.getCell(start.replace(/\$/g, ""));
+        const endCell = sheet.getCell(end.replace(/\$/g, ""));
+        const targetCell = sheet.getCell(address);
+        return startCell.row <= targetCell.row && endCell.row >= targetCell.row && startCell.col <= targetCell.col && endCell.col >= targetCell.col;
+      })),
+    );
+  }
+}
+
 export async function processOciosityWorkbook(input: Buffer): Promise<{ buffer: Buffer; lastDataRow: number; sumRow: number; totalRow: number }> {
   const workbook = await loadWorkbook(input);
   const sheet = reportSheet(workbook);
@@ -521,6 +536,7 @@ export async function processOciosityWorkbook(input: Buffer): Promise<{ buffer: 
   const template = await loadOciosityTemplate();
   await restoreTemplateVisuals(sheet, lastDataRow, template);
   const result = writeTotals(sheet, lastDataRow, template);
+  normalizeOciosityHeaderStyles(sheet, template);
   const arrayBuffer = await workbook.xlsx.writeBuffer();
   return { buffer: Buffer.from(arrayBuffer), ...result };
 }
@@ -707,6 +723,7 @@ export async function buildCompiledOciosityWorkbook(
   const lastDataRow = firstLastDataRow + rowsToInsert.length;
   updateCompilationHeader(firstSheet, periodStart, periodEnd);
   const totals = writeTotals(firstSheet, lastDataRow, template);
+  normalizeOciosityHeaderStyles(firstSheet, template);
   const arrayBuffer = await firstWorkbook.xlsx.writeBuffer();
   return { buffer: Buffer.from(arrayBuffer), ...totals };
 }
