@@ -1,5 +1,7 @@
 import { and, desc, eq, gte, lte } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import ExcelJS from "exceljs";
 import { TRPCError } from "@trpc/server";
 import { createClient } from "@supabase/supabase-js";
@@ -27,6 +29,12 @@ export type OciosityReportPeriod = {
 };
 
 type DailyWorkbookFile = { periodStart: string; buffer: Buffer };
+type OciosityTemplate = {
+  sheet: ExcelJS.Worksheet;
+  stylesMap: Map<string, Partial<ExcelJS.Style>>;
+};
+
+let ociosityTemplatePromise: Promise<OciosityTemplate> | undefined;
 
 function storage() {
   const url = process.env.SUPABASE_URL?.trim();
@@ -68,6 +76,107 @@ function reportSheet(workbook: ExcelJS.Workbook): ExcelJS.Worksheet {
   const sheet = workbook.getWorksheet("OciosidadeReport") ?? workbook.worksheets[0];
   if (!sheet) throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém uma folha de cálculo." });
   return sheet;
+}
+
+async function loadOciosityTemplate(): Promise<OciosityTemplate> {
+  if (!ociosityTemplatePromise) {
+    ociosityTemplatePromise = (async () => {
+      const templatePath = join(process.cwd(), "server", "fixtures", "ocioso-reference-daily.xlsx");
+      let input: Buffer;
+      try {
+        input = await readFile(templatePath);
+      } catch {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "O modelo visual de referência do Ociosidade não está disponível no servidor." });
+      }
+      const workbook = await loadWorkbook(input);
+      const sheet = reportSheet(workbook);
+      const stylesMap = new Map<string, Partial<ExcelJS.Style>>();
+      for (let row = 1; row <= Math.max(sheet.rowCount, 37); row++) {
+        for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
+          const cell = sheet.getCell(row, column);
+          if (Object.keys(cell.style).length) stylesMap.set(cell.address, cloneValue(cell.style));
+        }
+      }
+      return { sheet, stylesMap };
+    })();
+  }
+  return ociosityTemplatePromise;
+}
+
+function copyTemplateStyle(sheet: ExcelJS.Worksheet, template: OciosityTemplate, targetAddress: string, sourceAddress: string) {
+  const style = template.stylesMap.get(sourceAddress);
+  if (style) sheet.getCell(targetAddress).style = cloneValue(style) as ExcelJS.Style;
+}
+
+function hasReportFormatting(sheet: ExcelJS.Worksheet): boolean {
+  return ["A1", "B9", "H9", "B10", "D10"].every(address => {
+    const style = sheet.getCell(address).style;
+    return Object.keys(style).length > 0;
+  });
+}
+
+function mapTemplateMerge(reference: string, targetRow?: number): string {
+  const [startAddress, endAddress] = reference.split(":");
+  if (targetRow === undefined) return reference;
+  const startCell = /^([A-Z]+)(\d+)$/i.exec(startAddress);
+  const endCell = /^([A-Z]+)(\d+)$/i.exec(endAddress);
+  if (!startCell || !endCell) return reference;
+  return `${startCell[1]}${targetRow}:${endCell[1]}${targetRow}`;
+}
+
+async function restoreTemplateVisuals(sheet: ExcelJS.Worksheet, lastDataRow: number, template: OciosityTemplate) {
+  if (hasReportFormatting(sheet)) return;
+  const reference = template.sheet;
+
+  for (let column = 1; column <= 19; column++) {
+    const sourceColumn = reference.getColumn(column);
+    const targetColumn = sheet.getColumn(column);
+    if (sourceColumn.width) targetColumn.width = sourceColumn.width;
+    targetColumn.hidden = sourceColumn.hidden;
+  }
+
+  for (let row = 1; row <= 9; row++) {
+    const sourceRow = reference.getRow(row);
+    const targetRow = sheet.getRow(row);
+    if (sourceRow.height) targetRow.height = sourceRow.height;
+    for (let column = 1; column <= 19; column++) {
+      const sourceCell = sourceRow.getCell(column);
+      const targetCell = targetRow.getCell(column);
+      if ((targetCell.value === null || targetCell.value === undefined || targetCell.value === "")
+        && sourceCell.value !== null && sourceCell.value !== undefined
+        && !(row === 3 && column === 6) && !(row >= 4 && row <= 6 && column === 6)) {
+        targetCell.value = cloneValue(sourceCell.value) as ExcelJS.CellValue;
+      }
+    }
+  }
+
+  for (const merge of reference.model.merges) {
+    const [startAddress] = merge.split(":");
+    const sourceRow = Number(/\d+$/.exec(startAddress)?.[0]);
+    if (sourceRow <= 9) mergeIfAvailable(sheet, merge);
+  }
+  for (let row = 1; row <= 9; row++) {
+    for (let column = 1; column <= 19; column++) {
+      const address = sheet.getCell(row, column).address;
+      copyTemplateStyle(sheet, template, address, address);
+    }
+  }
+
+  const dataRowMerges = reference.model.merges.filter(merge => {
+    const [startAddress, endAddress] = merge.split(":");
+    return Number(/\d+$/.exec(startAddress)?.[0]) === 10 && Number(/\d+$/.exec(endAddress)?.[0]) === 10;
+  });
+  for (let row = 10; row <= lastDataRow; row++) {
+    const target = sheet.getRow(row);
+    const source = reference.getRow(10);
+    if (source.height) target.height = source.height;
+    for (let column = 1; column <= 19; column++) {
+      const address = sheet.getCell(row, column).address;
+      const sourceAddress = reference.getCell(10, column).address;
+      copyTemplateStyle(sheet, template, address, sourceAddress);
+    }
+    for (const merge of dataRowMerges) mergeIfAvailable(sheet, mapTemplateMerge(merge, row));
+  }
 }
 
 function headerCellText(cell: ExcelJS.Cell): string {
@@ -264,26 +373,6 @@ function removeStrikethrough(sheet: ExcelJS.Worksheet, lastDataRow: number) {
   }
 }
 
-function totalCellStyle(kind: "header" | "sum" | "grandTotal"): Partial<ExcelJS.Style> {
-  const isHeader = kind === "header";
-  const isGrandTotal = kind === "grandTotal";
-  return {
-    font: { name: "Arial", size: 10, bold: true, color: { argb: "FF000000" } },
-    border: {
-      left: { style: "hair" },
-      right: { style: "hair" },
-      top: { style: isHeader || isGrandTotal ? "double" : "thin" },
-      bottom: { style: "hair" },
-    },
-    fill: { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } },
-    alignment: {
-      horizontal: isHeader ? "center" : "right",
-      vertical: "middle",
-      wrapText: isHeader,
-    },
-  };
-}
-
 function mergeIfAvailable(sheet: ExcelJS.Worksheet, reference: string) {
   if (sheet.model.merges.includes(reference)) return;
   const [startAddress, endAddress] = reference.split(":");
@@ -300,43 +389,39 @@ function mergeIfAvailable(sheet: ExcelJS.Worksheet, reference: string) {
   sheet.mergeCells(reference);
 }
 
-function createTotalRows(sheet: ExcelJS.Worksheet, lastDataRow: number) {
+function copyTemplateRow(sheet: ExcelJS.Worksheet, template: OciosityTemplate, targetRow: number, sourceRow: number) {
+  const source = template.sheet.getRow(sourceRow);
+  const target = sheet.getRow(targetRow);
+  if (source.height) target.height = source.height;
+  const rowMerges = template.sheet.model.merges.filter(merge => {
+    const [startAddress, endAddress] = merge.split(":");
+    return Number(/\d+$/.exec(startAddress)?.[0]) === sourceRow
+      && Number(/\d+$/.exec(endAddress)?.[0]) === sourceRow;
+  });
+  for (const merge of rowMerges) mergeIfAvailable(sheet, mapTemplateMerge(merge, targetRow));
+  for (let column = 1; column <= 19; column++) {
+    const targetAddress = sheet.getCell(targetRow, column).address;
+    const sourceAddress = template.sheet.getCell(sourceRow, column).address;
+    copyTemplateStyle(sheet, template, targetAddress, sourceAddress);
+  }
+}
+
+function createTotalRows(sheet: ExcelJS.Worksheet, lastDataRow: number, template: OciosityTemplate) {
   const spacerRow = lastDataRow + 1;
   const headerRow = lastDataRow + 2;
   const sumRow = lastDataRow + 3;
   const totalRow = lastDataRow + 4;
-  const spacer = sheet.getRow(spacerRow);
-  for (let column = 1; column <= Math.max(sheet.columnCount, 19); column++) {
-    const cell = spacer.getCell(column);
-    if (cell.value === null || cell.value === undefined) cell.value = null;
-  }
-
-  const labels = TOTAL_LABELS;
-  for (let column = 8; column <= 16; column++) {
-    const headerCell = sheet.getCell(headerRow, column);
-    headerCell.value = labels.get(column) ?? null;
-    headerCell.style = { ...headerCell.style, ...totalCellStyle("header") };
-    const sumCell = sheet.getCell(sumRow, column);
-    sumCell.style = { ...sumCell.style, ...totalCellStyle("sum") };
-  }
-  for (let column = 8; column <= 16; column++) {
-    const cell = sheet.getCell(totalRow, column);
-    cell.style = { ...cell.style, ...totalCellStyle("grandTotal") };
-  }
-
-  for (const row of [headerRow, sumRow]) {
-    mergeIfAvailable(sheet, `I${row}:K${row}`);
-    mergeIfAvailable(sheet, `O${row}:P${row}`);
-  }
-  mergeIfAvailable(sheet, `H${totalRow}:L${totalRow}`);
-  mergeIfAvailable(sheet, `M${totalRow}:P${totalRow}`);
+  for (const [column, value] of TOTAL_LABELS) sheet.getCell(headerRow, column).value = value;
+  copyTemplateRow(sheet, template, headerRow, 35);
+  copyTemplateRow(sheet, template, sumRow, 36);
+  copyTemplateRow(sheet, template, totalRow, 37);
   return { headerRow, sumRow, totalRow };
 }
 
-function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number) {
+function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number, template: OciosityTemplate) {
   const existingHeaderRow = findTotalHeaderRow(sheet, lastDataRow);
   const { sumRow, totalRow } = existingHeaderRow === null
-    ? createTotalRows(sheet, lastDataRow)
+    ? createTotalRows(sheet, lastDataRow, template)
     : { sumRow: existingHeaderRow + 1, totalRow: existingHeaderRow + 2 };
   if (totalRow > sheet.rowCount) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "O Excel não contém as linhas originais de fórmulas de totalização." });
@@ -354,7 +439,10 @@ function writeTotals(sheet: ExcelJS.Worksheet, lastDataRow: number) {
 export async function processOciosityWorkbook(input: Buffer): Promise<{ buffer: Buffer; lastDataRow: number; sumRow: number; totalRow: number }> {
   const workbook = await loadWorkbook(input);
   const sheet = reportSheet(workbook);
-  const result = writeTotals(sheet, findLastDataRow(sheet));
+  const lastDataRow = findLastDataRow(sheet);
+  const template = await loadOciosityTemplate();
+  await restoreTemplateVisuals(sheet, lastDataRow, template);
+  const result = writeTotals(sheet, lastDataRow, template);
   const arrayBuffer = await workbook.xlsx.writeBuffer();
   return { buffer: Buffer.from(arrayBuffer), ...result };
 }
@@ -483,8 +571,10 @@ export async function buildCompiledOciosityWorkbook(
   const firstWorkbook = await loadWorkbook(firstFile.buffer);
   const firstSheet = reportSheet(firstWorkbook);
   const firstLastDataRow = findLastDataRow(firstSheet);
+  const template = await loadOciosityTemplate();
+  await restoreTemplateVisuals(firstSheet, firstLastDataRow, template);
   const totalHeaderRow = findTotalHeaderRow(firstSheet, firstLastDataRow)
-    ?? createTotalRows(firstSheet, firstLastDataRow).headerRow;
+    ?? createTotalRows(firstSheet, firstLastDataRow, template).headerRow;
   const originalSumRow = totalHeaderRow + 1;
   const originalTotalRow = totalHeaderRow + 2;
   if (originalTotalRow > firstSheet.rowCount) {
@@ -521,6 +611,7 @@ export async function buildCompiledOciosityWorkbook(
     const dailyWorkbook = await loadWorkbook(dailyFile.buffer);
     const dailySheet = reportSheet(dailyWorkbook);
     const lastRow = findLastDataRow(dailySheet);
+    await restoreTemplateVisuals(dailySheet, lastRow, template);
     const dailyColumnCount = Math.max(columnCount, dailySheet.columnCount);
     for (let rowNumber = DATA_START_ROW; rowNumber <= lastRow; rowNumber++) {
       rowsToInsert.push(captureRow(dailySheet, rowNumber, dailyColumnCount));
@@ -537,7 +628,7 @@ export async function buildCompiledOciosityWorkbook(
 
   const lastDataRow = firstLastDataRow + rowsToInsert.length;
   updateCompilationHeader(firstSheet, periodStart, periodEnd);
-  const totals = writeTotals(firstSheet, lastDataRow);
+  const totals = writeTotals(firstSheet, lastDataRow, template);
   const arrayBuffer = await firstWorkbook.xlsx.writeBuffer();
   return { buffer: Buffer.from(arrayBuffer), ...totals };
 }
